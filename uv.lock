@@ -484,7 +484,7 @@ wheels = [
 ]
 
 [[package]]
-name = "inkandcoin-ihub"
+name = "ihub-app"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },

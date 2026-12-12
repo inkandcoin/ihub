@@ -5,7 +5,7 @@ This disk image contains the macOS shell only. The backend is Python and is NOT 
 
 1) Install the backend first — once, and again after each upgrade:
 
-     uv tool install inkandcoin-ihub    # or: pip install inkandcoin-ihub
+     uv tool install ihub-app    # or: pip install ihub-app
      ihub --version
 
 2) Drag ihub.app into Applications.
@@ -37,7 +37,7 @@ ihub @VERSION@
 
 1) 先装后端（第一次，以及每次升级后都要）：
 
-     uv tool install inkandcoin-ihub    # 或 pip install inkandcoin-ihub
+     uv tool install ihub-app    # 或 pip install ihub-app
      ihub --version
 
 2) 把 ihub.app 拖进「应用程序」。

@@ -63,8 +63,8 @@ A PyPI version number can never be reused: a bad upload is fixed by yanking it a
 ## Installing the backend
 
 ```bash
-make install-backend   # uv cache clean inkandcoin-ihub && uv tool install . --force
-uv tool install inkandcoin-ihub   # from PyPI (or: pip install inkandcoin-ihub)
+make install-backend   # uv cache clean ihub-app && uv tool install . --force
+uv tool install ihub-app   # from PyPI (or: pip install ihub-app)
 ihub --version ; ihub gui --no-open
 ```
 
@@ -91,7 +91,7 @@ make open-app                    # launch the installed app with IHUB_* isolatio
 `packaging/install-app.sh` (never hand-roll `rm -rf` + `ditto`):
 
 1. **Input fingerprint** over `web/`, `ihub/`, `packaging/`, `scripts/`, `capsule-src/`, `tauri/src`, `tauri/icons`, `pyproject.toml`, `Cargo.*`, `tauri.conf.json`, `Info.plist`; unchanged + last verification OK = no-op.
-2. **Build** the `.app`; **install the backend** (`uv cache clean inkandcoin-ihub && uv tool install . --force`, after the build so the wheel carries this round's frontend and capsules).
+2. **Build** the `.app`; **install the backend** (`uv cache clean ihub-app && uv tool install . --force`, after the build so the wheel carries this round's frontend and capsules).
 3. **Quit** the running App (SIGTERM → SIGKILL after 5 s) and sweep an orphan backend still holding 8790; **archive → install** (old bundle to `~/Applications-Archive`, last 5 kept, new one via `ditto`).
 4. **Verify**: `Contents/MacOS/ihub` exists; `codesign --verify --deep --strict` passes; the signature is a certificate (not ad-hoc `cdhash`); no `com.apple.quarantine`; `Resources/THIRD-PARTY.md` + `Resources/LICENSE` present; `LSUIElement` set; **no `Resources/backend`**.
 5. **Record + restart**: `build/installed-app.json` (commit, fingerprint, shell sha, backend path/version, embedded JS name, archive, result), then `open`.
@@ -116,7 +116,7 @@ That message is Gatekeeper's generic response to an un-notarized bundle, not a c
 
 Why ad-hoc and not unsigned: on Apple Silicon every executable must carry at least an ad-hoc signature, so `signingIdentity: "-"` is the minimum that runs. The repository's `ihub Local Dev` identity is a self-signed certificate that exists only on the author's machine — CI overrides it with `--config '{"bundle":{"macOS":{"signingIdentity":"-"}}}'`.
 
-**The dmg contains no Python.** The shell is thin: at launch it reuses a backend on 8790, or starts the `ihub` installed on the machine (`uv tool install inkandcoin-ihub`). Without a backend it shows the install hint from `tauri/src/backend.rs` rather than pretending to work. Say so in the release notes; a dmg on its own is not an installation.
+**The dmg contains no Python.** The shell is thin: at launch it reuses a backend on 8790, or starts the `ihub` installed on the machine (`uv tool install ihub-app`). Without a backend it shows the install hint from `tauri/src/backend.rs` rather than pretending to work. Say so in the release notes; a dmg on its own is not an installation.
 
 Builds are **arm64 only** (`macos-15` runner, since GitHub retired the `macos-14` image on 2026-11-05). For Intel or a universal build, add the second target and let Tauri merge them:
 
@@ -157,4 +157,4 @@ Until then the honest position is: **source + wheel are the supported install; t
 | Frontend changes invisible / `Forced include not found` | rebuild with `make app` (embedded at compile time); run `make web` and `make capsules` |
 | Local-network permission lost | `codesign -dr - /Applications/ihub.app` must show `certificate root` |
 
-Platforms: only macOS has a desktop shell; the backend itself is cross-platform (`pip install inkandcoin-ihub` then `ihub gui`), without Windows/Linux install or acceptance scripts yet.
+Platforms: only macOS has a desktop shell; the backend itself is cross-platform (`pip install ihub-app` then `ihub gui`), without Windows/Linux install or acceptance scripts yet.

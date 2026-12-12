@@ -4,7 +4,7 @@ The working handbook for agents and newcomers. Product overview: [`README.md`](R
 
 ## Naming (authoritative)
 
-- **One lowercase name, everywhere**: `ihub` is the repository, the single top-level package `ihub/` (PyPI distribution `inkandcoin-ihub`), CLI command, config root `~/.ihub`, environment prefix `IHUB_`, the product name in UI copy and prose, `ihub.app`, and the signing identity `ihub Local Dev`. No capitalised variant (`I-Hub`, `Y-Hub`) anywhere. The GitHub organisation is `inkandcoin` (`inkandcoin/ihub`, `ihub-plugins/ihub-plugins`).
+- **One lowercase name, everywhere**: `ihub` is the repository, the single top-level package `ihub/` (PyPI distribution `ihub-app`), CLI command, config root `~/.ihub`, environment prefix `IHUB_`, the product name in UI copy and prose, `ihub.app`, and the signing identity `ihub Local Dev`. No capitalised variant (`I-Hub`, `Y-Hub`) anywhere. The GitHub organisation is `inkandcoin` (`inkandcoin/ihub`, `ihub-plugins/ihub-plugins`).
 - Keep real service hosts verbatim in code and config; use `example.com` in docs, logs and commits.
 
 ## Repository map

@@ -177,9 +177,10 @@ fi
 step "3/7 安装 Python 后端（壳拉起的就是它；此时 web/dist 与 capsules 已是本轮构建）"
 BACKEND_OK=0
 if command -v uv >/dev/null 2>&1; then
-  # 发行名从 `ihub` 改成 `inkandcoin-ihub`：旧的 uv 工具提供同一个 `ihub` 命令，先清掉
-  uv tool uninstall ihub >/dev/null 2>&1 || true
-  uv cache clean inkandcoin-ihub --force >/dev/null 2>&1 || true
+  # 发行名换过两次（`ihub` → `ihub-app`，中间短暂用过 `inkandcoin-ihub`）：旧工具提供同一个
+  # `ihub` 命令，不清掉就会留着上一版后端在 PATH 上
+  for old in ihub inkandcoin-ihub; do uv tool uninstall "$old" >/dev/null 2>&1 || true; done
+  uv cache clean ihub-app --force >/dev/null 2>&1 || true
   # 按 uv.lock 的版本装：`uv tool install` 会重新解析依赖，`fastapi>=0.141.1` 会挑到 0.165.1，
   # 那个版本的 telemetry 中间件让 /api/health 直接 500（实测），App 会一直「后端没就绪」。
   uv export --frozen --no-dev --no-hashes --format requirements-txt 2>/dev/null \
@@ -191,7 +192,7 @@ if command -v uv >/dev/null 2>&1; then
     info "⚠ 后端安装失败 —— App 会退回 uv run（源码树）或报「找不到后端」；手动重试：make install-backend"
   fi
 else
-  info "⚠ 没有 uv：跳过后端安装；请用 pip install . 或 pip install inkandcoin-ihub，否则壳找不到后端"
+  info "⚠ 没有 uv：跳过后端安装；请用 pip install . 或 pip install ihub-app，否则壳找不到后端"
 fi
 if [ "$BACKEND_OK" = 0 ] && command -v ihub >/dev/null 2>&1 && ihub --version >/dev/null 2>&1; then
   info "已有可用的 ihub，但这一轮没能更新它（下次 make install 会重试）"

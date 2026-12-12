@@ -84,7 +84,7 @@ non-core plugins may import only the stdlib, what the host ships, or `plugin_api
 
 `tauri/src/backend.rs` resolves the backend as: reuse one already serving the port → `IHUB_BACKEND_BIN` →
 installed `ihub` (PATH, `~/.local/bin`, Homebrew) → `uv run ihub gui`, and only shuts down a backend it
-started. The bundle carries no Python: install it with `make install-backend` or `pip install inkandcoin-ihub`.
+started. The bundle carries no Python: install it with `make install-backend` or `pip install ihub-app`.
 
 ```text
 ~/.ihub/                    the config root (overrides: config.md)
