@@ -80,12 +80,12 @@ pub fn tr(key: &'static str) -> &'static str {
             "Backend is too old ({version} < {min}): upgrade `ihub`, then press “Re-check”"
         }
         (Lang::En, "backend.upgrade_hint") => {
-            "Upgrade: uv tool install --upgrade ihub (or make install-backend)"
+            "Upgrade: uv tool install --upgrade inkandcoin-ihub (or make install-backend)"
         }
         (Lang::En, "backend.start_failed") => "Could not start the backend ({bin}): {error}",
         (Lang::En, "backend.not_installed_hint") => {
             "No installed `ihub` found (PATH / ~/.local/bin / Homebrew) and no uv. Install the backend: \
-             `uv tool install ihub` or `make install-backend`. {log}"
+             `uv tool install inkandcoin-ihub` or `make install-backend`. {log}"
         }
         (Lang::En, "backend.not_ready") => "The backend was not ready within {ms} ms: {error}",
         (Lang::En, "backend.cleanup_hint") => "Cleaned up the process just started ({how}). {log}",
@@ -102,11 +102,11 @@ pub fn tr(key: &'static str) -> &'static str {
         (_, "backend.not_running") => "后端没有运行",
         (_, "backend.health_failed") => "/api/health 调用失败：{error}",
         (_, "backend.version_too_old") => "后端版本过旧（{version} < {min}）：升级 `ihub` 后点「重新检测」",
-        (_, "backend.upgrade_hint") => "升级：uv tool install --upgrade ihub（或 make install-backend）",
+        (_, "backend.upgrade_hint") => "升级：uv tool install --upgrade inkandcoin-ihub（或 make install-backend）",
         (_, "backend.start_failed") => "拉起后端失败（{bin}）：{error}",
         (_, "backend.not_installed_hint") => {
             "本机没有已安装的 ihub（PATH / ~/.local/bin / Homebrew），也没有 uv；装后端：\
-             `uv tool install ihub` 或 `make install-backend`。{log}"
+             `uv tool install inkandcoin-ihub` 或 `make install-backend`。{log}"
         }
         (_, "backend.not_ready") => "后端没能在 {ms} ms 内就绪：{error}",
         (_, "backend.cleanup_hint") => "已清理刚拉起的进程（{how}）。{log}",

@@ -1,4 +1,4 @@
-"""The ihub Python package (PyPI distribution ``ihub``).
+"""The ihub Python package (PyPI distribution ``inkandcoin-ihub``).
 
 Single namespace: every module lives under ``ihub.*`` so installing into
 site-packages never adds top-level ``cli/`` / ``server/`` / ``web/``

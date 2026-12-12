@@ -1,5 +1,5 @@
 [project]
-name = "ihub"
+name = "inkandcoin-ihub"
 dynamic = ["version"]
 description = "ihub: one declarative adaptor, three faces (HTTP / MCP / CLI), one local-first workspace"
 readme = "README.md"

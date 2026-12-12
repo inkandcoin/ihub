@@ -56,9 +56,11 @@ dev-plugin:
 
 # 本机把当前代码装成 `ihub` 命令（PyPI 同款路径）。
 # 坑：`uv tool install . --force` 会静默复用缓存 wheel（版本号没变时），
-# 所以先 uv cache clean ihub；装完用 `ihub --version` 与 web/dist 的哈希核对。
+# 所以先 uv cache clean inkandcoin-ihub；装完用 `ihub --version` 与 web/dist 的哈希核对。
 install-backend:
-	uv cache clean ihub --force
+	# 发行名从 `ihub` 改成了 `inkandcoin-ihub`：旧的 uv 工具还提供同一个 `ihub` 命令，先清掉。
+	uv tool uninstall ihub >/dev/null 2>&1 || true
+	uv cache clean inkandcoin-ihub --force
 	# 按 uv.lock 里的版本装：`uv tool install` 会**重新解析**依赖，`fastapi>=0.141.1` 会挑到
 	# 0.165.1，而那个版本的 telemetry 中间件在 /api/health 上直接 500（实测）。
 	uv export --frozen --no-dev --no-hashes --format requirements-txt \
