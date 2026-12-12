@@ -1,0 +1,943 @@
+/* 设计系统：**基础变量 + 跨页面共用的块**。
+   风格约束（改这里之前先读完）：
+   * 冷静、方正、以内容为主：圆角收在 6/8px，阴影只用来分层不发光，
+     不要渐变底、不要彩色光晕、不要「每秒都在动」的装饰。
+   * 颜色只有一套：中性灰 + **一个**强调色（--ink-accent，与图标 / favicon 的 ihub 苔绿同一族）。
+     状态色只出现在状态点/徽标/错误块上，不从整块背景里喊人。
+   * 所有块都用这里的变量，深浅主题只覆盖变量，不在组件里写死颜色。
+   这里是唯一新增的样式层：面板里出现的 Tailwind 工具类仍需在 theme-light.css 里桥接。 */
+
+/* —— 1) 令牌 —— */
+:root {
+  color-scheme: dark;
+
+  /* 中性色阶（暗色是基准：Ink & Coin 松烟墨底 + 棉纸白字；浅色在 theme-light.css 里整体覆盖） */
+  --ink-0: #121316; /* 窗口底（侧栏之外的最外层） */
+  --ink-1: #1a1b1e; /* 内容区底（Ink & Coin 松烟墨） */
+  --ink-2: #1f2126; /* 卡片面 */
+  --ink-3: #25282e; /* 卡内凹陷：输入框、代码块、键帽 */
+  --ink-4: #2d3139; /* 悬停 / 选中底 */
+
+  /* 描边：只有「硬线」与「软线」两档，不用彩色描边 */
+  --ink-line: #2d3139;
+  --ink-line-strong: #3d424d;
+
+  /* 文字：主 / 次 / 弱，弱档也保证 ≥ 4.5:1（见 verify-contrast.mjs） */
+  --ink-text: #f6f3ec; /* Ink & Coin 棉纸白 */
+  --ink-text-2: #b8b5ad; /* 次要文字（hint / 说明） */
+  --ink-text-3: #a19f98; /* 弱文字（meta / 页脚）—— 仍保证 ≥ 6.0:1 */
+
+  /* 强调色：Ink & Coin 钢笔蓝 / 雾蓝同族（图标 #1C3B57 / 雾蓝 #9BB6CC）。
+     深底上用雾蓝做描边与文字（7.64:1），实心主按钮用提亮一档的钢笔蓝（压白字 8.68:1）。 */
+  --ink-accent: #9bb6cc;
+  --ink-accent-strong: #264e73; /* 实心按钮底：白字压在上面 8.68:1 */
+  --ink-accent-solid: #1c3b57; /* 悬停落回标准钢笔蓝（白字 11.59:1） */
+  --ink-accent-quiet: #182430; /* 强调色的极弱底（选中行） */
+  --ink-accent-text: #9bb6cc; /* 强调色当文字用：深底 7.64:1 */
+  /* 压在 --ink-accent-strong 上的字色：默认白。蜡笔橘、安全灯琥珀这类亮底
+     由皮肤把它改成深墨（见 theme-skins.css 的 --ink-accent-on），否则白字一定不达标。 */
+  --ink-accent-on: #ffffff;
+
+  /* 状态色：文案档 + 底色档，成对使用 */
+  --ink-ok: #3ecf8e;
+  --ink-ok-text: #5fd8a4;
+  --ink-ok-quiet: #16261f;
+  --ink-warn: #e8b339;
+  --ink-warn-text: #eec25c;
+  --ink-warn-quiet: #2a2315;
+  --ink-danger: #f0616d;
+  --ink-danger-text: #f58a93;
+  --ink-danger-quiet: #2c1a1c;
+
+  /* 几何：一套尺子，处处引用 */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-2: 0 8px 24px -12px rgb(0 0 0 / 60%), 0 1px 2px rgb(0 0 0 / 40%);
+
+  --ring: 0 0 0 2px var(--ink-1), 0 0 0 4px color-mix(in srgb, var(--ink-accent) 70%, transparent);
+
+  /* 侧栏宽度：一处定义，验证脚本也认这一份 */
+  --sidebar-w: 256px;
+  --sidebar-w-rail: 56px;
+
+  /* 动效：只给「状态变化」用，时长统一 120ms，别做「呼吸」「脉冲」 */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur: 120ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}
+
+/* 图标统一基线：SVG 与汉字同一行时别上下错位 */
+svg {
+  flex: none;
+  vertical-align: -0.125em;
+}
+
+/* —— 2) 应用骨架：侧栏 + 内容区 —— */
+.ui-shell {
+  display: flex;
+  height: 100%;
+  color: var(--ink-text);
+  background: var(--ink-0);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ui-shell--collapsed-sidebar .ui-sidebar {
+  display: none !important;
+}
+
+.ui-sidebar {
+  width: var(--sidebar-w);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-0);
+  border-right: 1px solid var(--ink-line);
+}
+
+.ui-sidebar__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 52px;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.ui-sidebar__mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+
+.ui-sidebar__name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.ui-sidebar__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+.ui-sidebar__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--ink-line);
+  font-size: 11px;
+  color: var(--ink-text-3);
+}
+
+/* 导航分组标题：小号、全大写间距 —— 分组靠「留白 + 字重」分，不靠分割线堆叠 */
+.ui-nav__group {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-text-3);
+  letter-spacing: 0.02em;
+}
+
+.ui-nav__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-text-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.ui-nav__item:hover {
+  background: var(--ink-4);
+  color: var(--ink-text);
+}
+
+.ui-nav__item[aria-current='page'],
+.ui-nav__item.is-active {
+  background: var(--ink-accent-quiet);
+  color: var(--ink-text);
+}
+
+.ui-nav__item:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.ui-nav__icon {
+  width: 16px;
+  height: 16px;
+  color: inherit;
+  opacity: 0.9;
+}
+
+.ui-nav__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-nav__kbd {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  color: var(--ink-text-3);
+}
+
+/* 窄屏：侧栏收成图标栏（与断点 768px 一致），标签藏起来但 title / aria-label 还在 */
+@media (max-width: 767px) {
+  .ui-sidebar {
+    width: var(--sidebar-w-rail);
+  }
+  .ui-sidebar[data-edit-sidebar='1'] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-w);
+    z-index: 40;
+    box-shadow: var(--shadow-2);
+  }
+  .ui-sidebar:not([data-edit-sidebar='1']) .ui-sidebar__name,
+  .ui-nav__label,
+  .ui-nav__kbd,
+  .ui-nav__group,
+  .ui-sidebar__foot {
+    display: none;
+  }
+  .ui-nav__item {
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+.ui-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-1);
+}
+
+/* 页面头：一行标题 + 右侧操作，底边一条硬线；不做毛玻璃、不做渐变 */
+.ui-pagehead {
+  display: flex;
+  flex-wrap: wrap;
+  /* 页头自己的宽度才是「放不放得下」的判断依据（侧栏开合会变），所以查询容器放在这里 */
+  container-type: inline-size;
+  /* 不许被内容区压缩：`.ui-main` 是纵向 flex，内容一高，页头会被 shrink 回 min-height，
+     而它自己又允许换行 —— 折成两行的按钮就溢出到内容区下面、被滚动区盖住（实测 390px 宽）。 */
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-2) var(--space-5);
+  border-bottom: 1px solid var(--ink-line);
+  background: var(--ink-1);
+}
+
+.ui-pagehead__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-text);
+}
+
+.ui-pagehead__icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-text-2);
+}
+
+.ui-pagehead__desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-text-3);
+}
+
+.ui-pagehead__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/* 墙头（信息墙自己的那一行）：计数 + 时间在左，操作用 .ui-btn 在右。
+   网格分隔线由 bento.css 的 --bento-gap 控制，这里的间距只影响这一行。 */
+.bento-wallbar {
+  gap: var(--space-3);
+  min-height: 28px;
+}
+
+/* 信息墙的页头：**只有一行**。墙自己的「格数 / 生成时间」和「编辑 / 刷新」由 Dashboard portal 进这两
+   个槽位（见 components/Dashboard.tsx），所以页头不再是「通用标题 + 墙的第二行」，标题与那句自述
+   一起退役。槽位本身是一个 flex 行：有子元素才有间距，空槽位不占位。 */
+.ui-pagehead__wall,
+.ui-pagehead__wall-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ui-pagehead__wall-actions {
+  gap: var(--space-2);
+}
+
+/* 页头窄的时候先舍掉「生成 / 现在」这两个时间（格数与异常数留下）：留着它，一行就放不下，
+   会折成两行 —— 而这正是这一行存在的意义。 */
+@container (max-width: 640px) {
+  .ui-pagehead__wall .wall-meta__time {
+    display: none;
+  }
+}
+
+/* 折叠侧栏时页头左上角的品牌块：跟展开后侧栏的 .ui-sidebar__brand 同一套字与间距（不可点，
+   身份不是按钮）；它左边那个 .ui-pagehead__expand 才是开关。 */
+.ui-pagehead__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  height: 28px;
+  padding: 0 2px;
+  color: var(--ink-text);
+}
+
+.ui-pagehead__expand {
+  margin-left: -6px;
+}
+
+.ui-pagehead__brand img {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.ui-pagehead__name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+
+/* 启动器：桌面壳的搜索浮层（圆角 + 一层阴影让它在桌面上浮起来，这是唯一的「悬浮」界面） */
+.ui-launcher {
+  /* 实底而不是半透明 + 毛玻璃：半透明底会让对比度随桌面壁纸变，读正文全靠运气 */
+  background: var(--ink-1);
+  border: 1px solid var(--ink-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 18px 48px -12px rgb(0 0 0 / 55%), 0 0 0 1px rgb(0 0 0 / 25%);
+  color: var(--ink-text);
+}
+
+.ui-launcher__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--ink-line);
+}
+
+.ui-launcher__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-text);
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+
+/* 命令行：已确定的命令段（命令 / 子命令）是整体块，其余文本是一个带边框的输入框 */
+.ui-launcher__cmdline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ui-launcher__chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ui-launcher__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  max-width: 220px;
+  height: 24px;
+  padding: 0 3px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-accent) 38%, transparent);
+  border-radius: 6px;
+  background: var(--ink-accent-quiet);
+  color: var(--ink-text);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ui-launcher__chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-text-3);
+  cursor: pointer;
+}
+
+.ui-launcher__chip-x:hover {
+  background: var(--ink-4);
+  color: var(--ink-text);
+}
+
+.ui-launcher__input--arg {
+  height: 28px;
+  min-width: 120px;
+  padding: 0 8px;
+  border: 1px solid var(--ink-line-strong);
+  border-radius: 6px;
+  background: var(--ink-3);
+  font-size: 14px;
+}
+
+.ui-launcher__input--arg:focus {
+  border-color: color-mix(in srgb, var(--ink-accent) 55%, transparent);
+}
+
+/* 窄屏（手机 / 小窗）：命令段与参数框换成两行，右侧按钮只留图标，不横向溢出 */
+@media (max-width: 560px) {
+  .ui-launcher__bar {
+    flex-wrap: wrap;
+  }
+
+  .ui-launcher__bar .ui-btn > span {
+    display: none;
+  }
+
+  /* 命令区独占一行：chips 不被压成一条缝，参数框在它后面 */
+  .ui-launcher__cmdline {
+    flex: 1 1 100%;
+  }
+
+  .ui-launcher__chips {
+    flex: none;
+  }
+
+  .ui-launcher__input--arg {
+    min-width: 80px;
+  }
+
+  /* 页脚在窄屏折行，而不是横向推出浮层 */
+  .ui-launcher__foot,
+  .ui-launcher__foot > div {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+}
+
+.ui-launcher__input::placeholder {
+  color: var(--ink-text-3);
+}
+
+.ui-launcher__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: var(--ink-text-2);
+  transition: background var(--dur) var(--ease);
+}
+
+.ui-launcher__row:hover {
+  background: var(--ink-4);
+}
+
+.ui-launcher__row.is-selected {
+  background: var(--ink-accent-quiet);
+  color: var(--ink-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-accent) 40%, transparent);
+}
+
+.ui-launcher__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--ink-3);
+  border: 1px solid var(--ink-line);
+  color: var(--ink-text-2);
+}
+
+.ui-launcher__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* 启动器命令行：执行结果的输出面板（等宽、可滚动、不撑破浮层） */
+.ui-launcher__result {
+  border-bottom: 1px solid var(--ink-line);
+  padding: 8px 12px 10px;
+  background: var(--ink-2);
+}
+
+.ui-launcher__result-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--ink-text-2);
+}
+
+.ui-launcher__result-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-text-3);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ui-launcher__output {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ui-launcher__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 14px;
+  border-top: 1px solid var(--ink-line);
+  font-size: 11px;
+  color: var(--ink-text-3);
+}
+
+/* —— 3) 控件 —— */
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+
+.ui-btn:hover {
+  background: var(--ink-4);
+  border-color: var(--ink-line-strong);
+}
+
+.ui-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-btn svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.9;
+}
+
+/* 主按钮：实心强调色，整个界面**每屏最多一个**（一个页面只有一个主行动） */
+.ui-btn--primary {
+  border-color: transparent;
+  background: var(--ink-accent-strong);
+  color: var(--ink-accent-on);
+}
+.ui-btn--primary:hover {
+  background: var(--ink-accent-solid);
+  border-color: transparent;
+}
+
+.ui-btn--ghost {
+  border-color: transparent;
+  color: var(--ink-text-2);
+}
+.ui-btn--ghost:hover {
+  color: var(--ink-text);
+}
+
+.ui-btn--danger {
+  border-color: color-mix(in srgb, var(--ink-danger) 40%, transparent);
+  color: var(--ink-danger-text);
+}
+.ui-btn--danger:hover {
+  background: var(--ink-danger-quiet);
+  border-color: color-mix(in srgb, var(--ink-danger) 60%, transparent);
+}
+
+.ui-btn--icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ui-btn--on {
+  background: var(--ink-accent-quiet);
+  border-color: color-mix(in srgb, var(--ink-accent) 45%, transparent);
+  color: var(--ink-text);
+}
+
+.ui-btn--sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.ui-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius-sm);
+  background: var(--ink-3);
+  color: var(--ink-text-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* 输入框：卡内凹陷底 + 聚焦时换成强调色描边（不用外发光） */
+.ui-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius);
+  background: var(--ink-3);
+  color: var(--ink-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--dur) var(--ease);
+}
+
+.ui-input::placeholder {
+  color: var(--ink-text-3);
+}
+
+.ui-input:focus {
+  border-color: color-mix(in srgb, var(--ink-accent) 70%, transparent);
+}
+
+.ui-input:focus-visible {
+  box-shadow: var(--ring);
+}
+
+/* 分段控件（今天 / 昨天 / 全部 这类互斥视图切换） */
+.ui-segmented {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius);
+  background: var(--ink-3);
+  gap: 2px;
+}
+
+.ui-segmented__item {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.ui-segmented__item:hover {
+  color: var(--ink-text);
+}
+
+.ui-segmented__item[aria-pressed='true'],
+.ui-segmented__item.is-active {
+  background: var(--ink-2);
+  color: var(--ink-text);
+  box-shadow: var(--shadow-1);
+}
+
+.ui-segmented__item:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* —— 4) 状态：点 / 徽标 / 提示块 —— */
+.ui-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-text-3);
+}
+
+.ui-dot--ok {
+  background: var(--ink-ok);
+}
+.ui-dot--warn {
+  background: var(--ink-warn);
+}
+.ui-dot--error {
+  background: var(--ink-danger);
+}
+.ui-dot--idle {
+  background: var(--ink-line-strong);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius-sm);
+  background: var(--ink-3);
+  color: var(--ink-text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ui-badge--ok {
+  border-color: color-mix(in srgb, var(--ink-ok) 30%, transparent);
+  background: var(--ink-ok-quiet);
+  color: var(--ink-ok-text);
+}
+.ui-badge--warn {
+  border-color: color-mix(in srgb, var(--ink-warn) 30%, transparent);
+  background: var(--ink-warn-quiet);
+  color: var(--ink-warn-text);
+}
+.ui-badge--error {
+  border-color: color-mix(in srgb, var(--ink-danger) 35%, transparent);
+  background: var(--ink-danger-quiet);
+  color: var(--ink-danger-text);
+}
+.ui-badge--identity {
+  border-color: color-mix(in srgb, var(--ink-accent) 30%, transparent);
+  background: var(--ink-accent-quiet);
+  color: var(--ink-accent-text);
+}
+
+/* 「固定窗口」这类开关态：开着时用强调色描边，不再用琥珀色喊人 */
+.ui-btn--on.btn-pin {
+  color: var(--ink-accent-text);
+}
+
+/* 空态 / 错误态：一个图标 + 一句人话 + 一句怎么办，靠左排，不做居中的「插画」 */
+.ui-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--ink-line);
+  border-left: 2px solid var(--ink-line-strong);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+  color: var(--ink-text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ui-notice__icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex: none;
+  color: var(--ink-text-3);
+}
+
+.ui-notice__body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ui-notice__title {
+  color: var(--ink-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ui-notice--error {
+  border-left-color: var(--ink-danger);
+  background: var(--ink-danger-quiet);
+}
+.ui-notice--error .ui-notice__icon {
+  color: var(--ink-danger-text);
+}
+
+.ui-notice--warn {
+  border-left-color: var(--ink-warn);
+  background: var(--ink-warn-quiet);
+}
+.ui-notice--warn .ui-notice__icon {
+  color: var(--ink-warn-text);
+}
+
+.ui-notice--ok {
+  border-left-color: var(--ink-ok);
+  background: var(--ink-ok-quiet);
+}
+.ui-notice--ok .ui-notice__icon {
+  color: var(--ink-ok-text);
+}
+
+/* 段落辅助文本：面板里到处要的「一句说明」 */
+.ui-meta {
+  font-size: 11px;
+  color: var(--ink-text-3);
+}
+
+.ui-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+/* 分区标题（工具面板里的小节）：不是卡片，就是一行「标题 + 右侧操作 + 一条细线」 */
+.ui-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.ui-section__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ui-section__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-text-2);
+  letter-spacing: 0.02em;
+}
+
+.ui-section__head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ink-line);
+}
+
+/* 工具图标（由 ToolIcon 渲染）：与文字同色，不抖彩色 */
+.tool-icon-img {
+  width: 1.15em;
+  height: 1.15em;
+  object-fit: contain;
+}
+
+.tool-icon-glyph {
+  line-height: 1;
+  font-size: 1em;
+}
+
+/* 按需加载的分区占位（代码分割，见 settings/registry.tsx 与 App.tsx 的 <Suspense>）。
+   只在块下载期间出现几十毫秒，所以不做骨架屏、不转圈：一行弱文字 + 弱图标，
+   尺寸与它要替换的内容同一档，加载完不跳版。 */
+.ui-suspense {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: var(--ink-text-3);
+}
+
+.ui-suspense__icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ink-text-3);
+}

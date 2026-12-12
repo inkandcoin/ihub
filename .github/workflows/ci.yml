@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main] # tag pushes must not duplicate this run — the release workflows cover a tag,
+                     # and a second macOS job in the same minute is what starved the queue
+  pull_request:
+  workflow_dispatch:
+
+# One run per ref: a new commit cancels the previous one instead of racing for runners.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Everything that does not need macOS. This used to be the whole suite on a macOS runner, which
+  # made ordinary pushes compete with the dmg build for the same scarce pool: jobs that never got a
+  # runner sat for 15 minutes and were cancelled with no logs (`runner_name: ""`, no steps) — which
+  # reads like a mysterious red ci. Linux runners are plentiful and every step here is
+  # platform-neutral (packaging/verify-backend.sh shells out to curl/uv/python only,
+  # verify-plugins.mjs uses no browser).
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: 前端依赖
+        working-directory: web
+        run: npm ci
+      - name: 版本一致性
+        run: ./scripts/check-versions.sh
+      - name: 构建 wheel（前端 + 胶囊）
+        run: make wheel
+      - name: 后端接口全量验收
+        run: make verify-backend
+      - name: i18n catalog parity
+        run: node scripts/verify-i18n.mjs
+      - name: 插件安装/registry 验收
+        run: uv run python scripts/verify-plugin-install.py
+      - name: 外置插件机制验收
+        working-directory: web
+        run: node verify-plugins.mjs
+
+  # The one part that genuinely needs macOS: the Tauri shell. `tauri` embeds `web/dist`, so the
+  # frontend has to exist before `cargo test` even compiles.
+  #
+  # Pinned instead of `macos-latest`: a floating label silently follows GitHub's retirement
+  # schedule — `macos-14` was retired on 2026-11-05 and jobs asking for it are now cancelled
+  # before a runner is assigned (that is what dropped an earlier release's dmg). Pin the image and bump it
+  # deliberately. Pinning does not fix runner scarcity: a macOS job that never gets a runner is
+  # cancelled after ~15 minutes with `runner_name: ""` and no steps — read that as "the pool was
+  # empty", not as a red test. Re-run the job; the ubuntu `verify` job is the actual gate.
+  shell:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # This job needs Node and cargo, not uv (it never runs Python): setup-uv's default
+      # `enable-cache` then failed the whole job at post-run — "Cache path … does not exist on disk",
+      # because nothing had populated it. Every real step had already passed.
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: 前端依赖
+        working-directory: web
+        run: npm ci
+      - name: 前端产物（tauri 的 build.rs 会把它嵌进二进制）
+        run: make web
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri -> target
+      - name: Rust 单测（配置 / 后端桥接）
+        working-directory: tauri
+        run: cargo test

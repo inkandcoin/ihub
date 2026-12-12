@@ -1,0 +1,1753 @@
+/* 便当格（bento grid）基础布局：设计令牌 + 网格 + 卡片壳。
+   这里只管「怎么排、什么质感」；每张卡里面长什么样仍归各组件自己负责。
+   断点：≥1024px 桌面 12 列，640~1023px 平板 6 列，<640px 手机 3 列。
+   刻度与 wallLayout.ts 的 BASE_COLS/TABLET_COLS/PHONE_COLS 必须同一个口径。 */
+
+:root {
+  /* 调色板：全部是指向 design.css 令牌的别名 —— 便当格不再自己定义颜色，
+     深浅主题只需要覆盖 design.css 那一份。 */
+  --bento-bg: var(--ink-1); /* 内容区底：比卡片深一档的中性灰 */
+  --bento-surface: var(--ink-2); /* 卡片面 */
+  --bento-head: transparent; /* 卡片头：不做底色分层，靠一条描边分开 */
+  --bento-border: var(--ink-line);
+  --bento-border-strong: var(--ink-line-strong);
+  --bento-accent: var(--ink-accent);
+  --bento-text: var(--ink-text);
+  --bento-text-dim: var(--ink-text-2);
+
+  /* 几何：圆角 8px（卡片）、6px（卡内控件）。低于 12px 的圆角读起来「像软件」，
+     12px 以上配上大阴影就是 SaaS 落地页的观感 —— 这里刻意收小。 */
+  --bento-radius: var(--radius-lg);
+  --bento-gap: 12px;
+  /* 一行网格的基准像素高：与 wallLayout.ts 的 ROW_PX 同值。
+     旧版这里是 min/max 的 minmax(240, 460) 并交给视口倒推 —— 行高会随显示器晃，
+     P1 起改成固定值（页容量（rowPerPage）才是跟视口走的那一个）。 */
+  --bento-row-h: 80px;
+  /* 卡内「凹陷」面：输入框、meta 格、空态块的底色，比卡面深一档 */
+  --bento-inset: var(--ink-3);
+  /* 卡片正文留白 = 面板默认的内边距（面板里用 `-mx-5 -my-4` 抵消就是全出血）。
+     改这两个值等于改所有卡片与面板的边距，别只按一屏调。 */
+  --bento-pad-x: 20px;
+  --bento-pad-y: 16px;
+
+  /* 层次：阴影只用来分层，不做「悬停发光」 */
+  --bento-shadow: var(--shadow-1);
+  --bento-shadow-hover: var(--shadow-2);
+}
+
+/* 工作台内容区（含侧栏右侧整块）铺中性底，卡片才浮得起来 */
+.bento-main {
+  background: var(--bento-bg);
+}
+
+/* —— 信息墙独立页（/?view=wall）——
+   副屏全屏看的那一页：整页只有一面墙（墙内的格子铺成便当网格），不挂侧栏、不挂其它小工具。
+   底色与文字都走同一套令牌，所以深浅主题不用额外规则（令牌由 theme-light.css 整体覆盖）。 */
+.wall-page {
+  height: 100%;
+  overflow: auto;
+  background: var(--bento-bg);
+  color: var(--bento-text);
+}
+
+.wall-page__inner {
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 22px 20px 40px;
+}
+
+@media (min-width: 768px) {
+  .wall-page__inner {
+    padding: 30px 32px 56px;
+  }
+}
+
+/* —— 网格：12 / 6 / 3 列 ——
+   这里只剩「加载骨架」还在用（真墙由 react-grid-layout 绝对定位接管），
+   但刻度与 wallLayout.ts 的 BASE_COLS/TABLET_COLS/PHONE_COLS 必须同一个口径。 */
+.bento-grid {
+  display: grid;
+  gap: var(--bento-gap);
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  /* 行高固定 80px：与 wallLayout.ts 的 ROW_PX 同值（旧版 minmax(240,460) 会把骨架撑成一整屏） */
+  grid-auto-rows: var(--bento-row-h);
+  /* dense：让小卡回填大卡留下的空洞，网格才拼得满 */
+  grid-auto-flow: row dense;
+  align-content: start;
+}
+
+@media (max-width: 1023.98px) {
+  .bento-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639.98px) {
+  .bento-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* —— 卡片 —— */
+.bento-card {
+  display: flex;
+  flex-direction: column;
+  position: relative; /* 底部渐隐 ::after 的定位锚 */
+  min-width: 0;
+  overflow: hidden; /* 全出血 iframe 贴边时裁掉直角，别戳出圆角 */
+  background: var(--bento-surface);
+  border: 1px solid var(--bento-border);
+  border-radius: var(--bento-radius);
+  box-shadow: var(--bento-shadow);
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.bento-card:hover {
+  border-color: var(--bento-border-strong);
+}
+
+.bento-card:focus-within {
+  border-color: color-mix(in srgb, var(--bento-accent) 60%, transparent);
+}
+
+.bento-card.is-active {
+  border-color: color-mix(in srgb, var(--bento-accent) 55%, transparent);
+}
+
+/* 正文还有下文时，在卡底压一条渐隐：macOS 的悬浮滚动条平时看不见，
+   「内容被卡边切掉」很容易读成「坏了」。装得下、或已滚到底就不显示。 */
+.bento-card::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 32px;
+  border-radius: 0 0 calc(var(--bento-radius) - 1px) calc(var(--bento-radius) - 1px);
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0), var(--bento-surface));
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none; /* 只当提示，不挡正文里的按钮和输入框 */
+  z-index: 1;
+}
+
+.bento-card.has-more::after {
+  opacity: 1;
+}
+
+/* 占位：sm=1×1（图标档）、md=6×2（半行）、lg=6×4（半行双高）、full=12×2（通栏）
+   真墙的定位由 RGL 接管，这里的类只给骨架与 `data-bento-span` 语义兜底。 */
+.bento-card--sm {
+  grid-column: span 1;
+  grid-row: span 1;
+}
+
+.bento-card--md {
+  grid-column: span 6;
+  grid-row: span 2;
+}
+
+.bento-card--lg {
+  grid-column: span 6;
+  grid-row: span 4;
+}
+
+/* 手机只有 3 列，跨列没有意义 —— 只保留行跨度（大卡依然是「高一倍」） */
+@media (max-width: 639.98px) {
+  .bento-card--md,
+  .bento-card--lg {
+    grid-column: span 3;
+  }
+}
+
+/* 通栏卡（信息墙这类总览视图）：占满整行、两行高（内容再多卡内滚） */
+.bento-card--full {
+  grid-column: 1 / -1;
+  grid-row: span 2;
+}
+
+/* 1×1 小卡只留图标 + 标题 + 状态点：副标题在窄卡里只能省略号截断，白占一行 */
+.bento-card--sm .bento-card__subtitle {
+  display: none;
+}
+
+/* —— 卡头状态点：与侧栏的状态点同一份数据（ready / status）—— */
+.bento-card__status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--bento-text-dim);
+}
+
+.bento-card__status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.bento-card__status.is-ok {
+  color: var(--ink-ok-text);
+}
+.bento-card__status.is-warn {
+  color: var(--ink-warn-text);
+}
+.bento-card__status.is-error {
+  color: var(--ink-danger-text);
+}
+.bento-card__status.is-idle {
+  color: var(--ink-text-3);
+}
+
+/* 窄卡（1×1）里状态文案同样只留点，短语进 title/aria-label */
+.bento-card--sm .bento-card__status-label {
+  display: none;
+}
+
+/* 键盘可达：卡内的可聚焦元素一律给 2px 强调色环（与输入框 focus 同色） */
+.bento-card :focus-visible {
+  outline: 2px solid var(--bento-accent);
+  outline-offset: 2px;
+}
+
+/* —— 卡片头 —— */
+.bento-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--bento-border);
+  background: var(--bento-head);
+}
+
+.bento-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  line-height: 1;
+  flex: none;
+  color: var(--ink-text-2);
+}
+
+.bento-card__titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.bento-card__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--bento-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 标题可点 = 深链（信息墙格子）：链接跟标题同色，hover 才给下划线 */
+.bento-card__title a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.bento-card__title a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bento-card__subtitle {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--bento-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bento-card__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* —— 卡片正文：内部滚动，内容再高也不把网格撑破 ——
+   工具页 `.tool-page`（工作台默认形态：一次只放一个工具）共用同一套几何，所以下面两条
+   规则都带上它 —— 面板里用来抵消内边距的全出血负边距（`-mx-7 -my-6`）与卡内的
+   `@sm:`/`@md:` 断点在工具页里才是同一套数，不然换页布局就会跟卡里对不上。 */
+.bento-card__body,
+.tool-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  /* 滚动条**永远预留位置**：墙的高度跟着内容走，内容一变高就冒出滚动条、内容区就窄一点、墙就重排、
+     又变矮、滚动条又消失 —— 一个永不收敛的振荡（实测：编辑态下面板卡片一直在动，Playwright 直接
+     报 "element is not stable"）。预留槽位把宽度钉住，这个回路从根上断开。 */
+  scrollbar-gutter: stable;
+  padding: var(--bento-pad-y) var(--bento-pad-x);
+  overflow-wrap: break-word;
+  /* 卡片自己成为一个容器查询上下文：卡内的 `@sm:`/`@md:` 断点按**卡宽**算，
+     不再按视口算 —— 否则 1440 桌面下 1×1 小卡里也会套用「桌面三列」布局。 */
+  container-type: inline-size;
+}
+
+/* 卡片比原来的整屏内容区窄，弹性子项必须允许收缩到内容以下 —— 否则一个长路径 / 一个
+   输入框的固有宽度就会把卡片顶出横向滚动条（LV 的挂载点路径、汉典的搜索行都栽在这）。
+   非弹性元素的 min-width 本来就是 0，这条只对 flex/grid 子项生效。 */
+.bento-card__body *,
+.bento-card__body,
+.tool-page *,
+.tool-page {
+  min-width: 0;
+}
+
+/* 插件自带的面板（`presentation.panel`）：宿主只负责把它放进内容区，样式与交互全在插件那份
+   单文件 HTML 里 —— 所以这里是「填满 + 无边框 + 跟随主题底色」，不做任何内边距猜测。 */
+.tool-panel-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  border: 0;
+  background: transparent;
+  color-scheme: light dark;
+}
+
+/* —— 卡内状态块：加载 / 空 / 成功 / 注意 / 错误 五档共用一套写法 ——
+   面板组件一律用 <CardState kind=…>（components/Card.tsx），别再各写各的圆角和配色。 */
+.bento-state {
+  border-radius: 12px;
+  border: 1px dashed var(--bento-border);
+  background: var(--bento-inset);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--bento-text-dim);
+}
+
+.bento-state__text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.bento-state--loading .bento-state__text {
+  align-items: center;
+}
+
+.bento-state__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: bento-blink 1.2s ease-in-out infinite;
+}
+
+.bento-state--loading .bento-state__dot {
+  margin-top: 0;
+}
+
+.bento-state__hint {
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.bento-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.bento-state--ok {
+  border-style: solid;
+  border-color: rgb(52 211 153 / 0.35);
+  background: rgb(52 211 153 / 0.1);
+  color: #6ee7b7;
+}
+
+.bento-state--warn {
+  border-style: solid;
+  border-color: rgb(251 191 36 / 0.35);
+  background: rgb(251 191 36 / 0.1);
+  color: #fcd34d;
+}
+
+.bento-state--error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--ink-danger) 32%, transparent);
+  background: var(--ink-danger-quiet);
+  color: var(--ink-danger-text);
+}
+
+@keyframes bento-blink {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* —— 加载占位 —— */
+.bento-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bento-skeleton__bar,
+.bento-skeleton__block {
+  display: block;
+  /* A neutral step **derived from the current theme**, not a fixed white: on a light card a
+     white-on-white bar is invisible, so the whole skeleton read as "five empty cards" (reported from a
+     hard refresh in light mode). `--ink-text` mixed into the inset surface gives the same shimmer in
+     either mode, and it keeps a real contrast difference (12% of the text colour). */
+  background: linear-gradient(
+    90deg,
+    var(--ink-3),
+    color-mix(in srgb, var(--ink-text) 12%, var(--ink-3)),
+    var(--ink-3)
+  );
+  background-size: 200% 100%;
+  animation: bento-shimmer 1.4s ease-in-out infinite;
+}
+
+.bento-skeleton__bar {
+  height: 12px;
+  border-radius: 999px;
+}
+
+.bento-skeleton__bar--title {
+  width: 40%;
+  height: 10px;
+}
+
+.bento-skeleton__block {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+}
+
+@keyframes bento-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bento-skeleton__bar,
+  .bento-skeleton__block,
+  .bento-state__dot {
+    animation: none;
+  }
+
+  .bento-card {
+    transition: none;
+  }
+}
+
+/* —— 图标合并提示 ——
+   图标与文件夹就在同一面分页网格里，各占一个固定的 1×1 格。把一个图标拖到另一个
+   图标/文件夹上悬停 600ms，目标格才显示虚线框；快速经过仍然是普通自由摆放。 */
+.wall-pager [data-merge-target] > .bento-card {
+  outline: 2px dashed var(--bento-accent);
+  outline-offset: -2px;
+}
+
+/* —— 应用图标块（阶段 B 临时「应用」分区，见 Dashboard.tsx 的 IconTile）——
+   1×1 起步（基准 12 列下 ≈ 82×80px）：留白按这个尺寸调，不要按旧版 268×182 的格子调，
+   否则一个 28px 图标会被 36px 的内边距挤得只剩标签看不见。 */
+.bento-card--icon {
+  /* 原生链接拖拽会在浏览器层面吞掉后续 mousemove（实测事件流断在第 3 帧）——禁掉 */
+  -webkit-user-drag: none;
+  user-select: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 6px;
+  text-align: center;
+  text-decoration: none;
+  color: var(--bento-text);
+}
+
+.bento-icon__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  font-size: 26px;
+  line-height: 1;
+  color: var(--ink-text-2);
+  transition: color 0.18s ease;
+}
+
+.bento-card--icon:hover .bento-icon__glyph {
+  color: var(--ink-accent-text);
+}
+
+.bento-icon__img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.bento-icon__label {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--bento-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bento-card--icon:hover .bento-icon__label {
+  color: var(--bento-text);
+}
+
+/* —— 阶段 C：分页桌面（react-grid-layout 引擎）——
+   `.wall-grid` 同时带 `.bento-grid` 类只为兼容旧断言与骨架；真正定位由 RGL 的
+   `.react-grid-item` 绝对定位完成，卡片铺满自己的 item。 */
+.wall-pager {
+  position: relative;
+  /* 页码在 DOM 里是 pager 的最后一个子元素（历史结构，见 Dashboard 的注释）。fixed 模式下 pager 有确定
+     高度，用一列 flex + `margin-top:auto` 把页码顶到页底 —— 否则它跟着**内容**高度走，行数少的页就比
+     行数多的页高出一截，翻页时页码上下跳（实测 356 / 448）。 */
+  display: flex;
+  flex-direction: column;
+}
+
+.wall-pager > .page-dots {
+  flex: 0 0 auto;
+  margin-top: auto;
+}
+
+/* 内容区自己滚（长页模式 / 钉了更大的 pageRows）：页码占页底固定的一条，不会被卡片盖住 */
+.wall-pager > :not(.page-dots) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.wall-pager {
+  overflow: hidden;
+}
+
+/* —— 长页模式：pager 没有盒子 ——
+   高度不设上限，跟着内容一直长（RGL 按布局的最后一行撑容器），滚动交给内容区 `.tool-page`：
+   一层滚动条，而不是「固定高度里再套一层」。内层网格也不再自成滚动容器 —— 之前正是它和
+   `max-height` 一起，把「长页」变成了「在固定高度内滚动」。 */
+.wall-pager[data-page-mode='free'] {
+  overflow: visible;
+}
+
+.wall-pager[data-page-mode='free'] > :not(.page-dots) {
+  flex: 0 0 auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+/* 长页里页码贴着可见区的上/下沿：内容可以比窗口长好几屏，翻页不该要求先滚到头。
+   注意页码在 `top` 时是 pager 的**兄弟**（见 Dashboard 的结构），所以作用域挂在 `.wall-pages` 上。
+   固定模式不贴 —— 那里 pager 自己有确定高度，sticky 反而让页码上下跳（见上）。 */
+.wall-pages[data-page-mode='free'] .page-dots {
+  position: sticky;
+  z-index: 5;
+  background: var(--bento-bg);
+}
+
+.wall-pages[data-page-mode='free'][data-page-nav='top'] .page-dots {
+  /* 负偏移 + 等量内边距：sticky 是相对滚动容器的**内容**盒定位的，而 `.tool-page` 有
+     `--bento-pad-y` 内边距 —— 不抵消的话，贴住时上方会漏出一条卡片（实测 16px）。
+     同时用负 margin-top 让静止时页码按钮顶边与左侧组件库抽屉顶对齐。 */
+  top: calc(-1 * var(--bento-pad-y));
+  margin-top: calc(-1 * var(--bento-pad-y));
+  padding-top: var(--bento-pad-y);
+  /* 那条负偏移把盒子上沿探进页头 16px（sticky 相对滚动容器的 padding 盒定位，不补偿的话滚动时
+     会从 padding 带里露出一条卡片）。探出去的那一条只是「遮挡用」的留白，不该顺手吃掉点击：
+     窄屏上页头会折成两行、变高，这一条正好压在「编辑」上（实测 Playwright 点不动）。 */
+  pointer-events: none;
+}
+
+.wall-pages[data-page-mode='free'][data-page-nav='top'] .page-dots > * {
+  pointer-events: auto;
+}
+
+.wall-pages[data-page-mode='free'][data-page-nav='bottom'] .page-dots {
+  bottom: calc(-1 * var(--bento-pad-y));
+  padding-bottom: var(--bento-pad-y);
+}
+
+/* 页与导航是一个整体：导航固定在上一行/下一行，不随页面滚动走 */
+.wall-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+/* 页码不需要 sticky：pager 自己有固定高度（fixed）或自己内部滚动（free），所以它天然不会跑掉。
+   之前贴 `position: sticky` 反而坏了事 —— sticky 贴的是**滚动容器**的边，而不是 pager 的边，
+   于是行数少的页页码会跳 60px（实测 356 / 416）。这里就是普通流式布局。 */
+.wall-pages[data-page-nav='top'] .page-dots {
+  padding: 0 0 8px;
+}
+
+.wall-pages[data-page-nav='bottom'] .page-dots {
+  padding: 8px 0 0;
+}
+
+/* 桌面舞台：编辑态下组件库抽屉与墙并排（墙占满剩下的宽度）。
+   非编辑态它就是个普通块容器 —— 不影响任何既有布局与断言。 */
+.bento-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+/* 桌面画布：宽度上限与左右内缩**一处定义**，页头对齐也从这两个变量算，不各写一份 */
+.ui-main[data-wall-tool] {
+  --wall-canvas: 1320px;
+  --wall-inset: var(--bento-pad-x);
+}
+
+/* 画布宽度统一（无论侧栏开/关，或打开与侧栏同宽的组件库，卡片宽度保持一致） */
+.tool-page[data-tool-page='dashboard'] > * {
+  max-width: var(--wall-canvas, 1320px);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.tool-page[data-tool-page='dashboard'] > *:has(.bento-stage[data-library-open='1']) {
+  max-width: calc(var(--wall-canvas, 1320px) + var(--sidebar-w, 256px) + 16px);
+}
+
+.bento-library {
+  width: var(--sidebar-w, 256px);
+}
+
+/* 侧栏收起时，把它原本占的宽度留在画面两侧（各一半）：**画布宽度与侧栏开合无关**，点一下
+   侧栏只换来两边留白，卡片宽度纹丝不动。
+   上一版用 clamp(20px, 3.5vw, 48px) 只是「大致接近」：画布上限提到 1320 之后，1440 这类常见
+   宽度上展开 = 1134 / 收起 = 1320，整面墙缩一档（实测）。
+   窗口窄到留白会吃掉墙本身时（< 1024）就不留了：那时「宽度恒定」的代价比抖动更大。 */
+@media (min-width: 1024px) {
+  .ui-main[data-wall-tool][data-wall-page] {
+    --wall-inset: calc(var(--bento-pad-x) + var(--sidebar-w) / 2);
+  }
+}
+
+.ui-main[data-wall-tool] .tool-page[data-tool-page='dashboard'] {
+  padding-inline: var(--wall-inset, var(--bento-pad-x));
+}
+
+/* 页头与画布同一条左边线：内缩 + 画布被上限卡住时居中剩下的余量（宽屏才有余量）。不这样
+   的话，收起侧栏后画布往中间缩、页头还贴在窗口左边缘，两者看起来像两页东西。 */
+.ui-main[data-wall-tool] .ui-pagehead {
+  padding-inline: calc(
+    var(--wall-inset, var(--bento-pad-x)) +
+      max(0px, (100% - 2 * var(--wall-inset, var(--bento-pad-x)) - var(--wall-canvas, 1320px)) / 2)
+  );
+}
+
+/* `.wall-pages` 是 stage 的弹性子项（里面装 pager + 导航）；pager 再撑满它 —— 少了这两行，
+   包一层 flex 容器会把墙压成内容宽度（实测 12 列变 4 列，卡片全都窄成图标） */
+.bento-stage > .wall-pages {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bento-stage > .wall-pager,
+.wall-pages > .wall-pager {
+  /* 不要 flex-shrink：pager 在 fixed 模式下有确定高度，缩一下就会让页码压到卡片上 */
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+/* 窄屏（<1024px，与列数断点同一把尺）：抽屉改成浮层，别把墙挤成一条 */
+@media (max-width: 1023px) {
+  .bento-stage {
+    display: block;
+  }
+
+  .bento-stage > .bento-library {
+    position: fixed;
+    top: 72px;
+    left: 16px;
+    bottom: 16px;
+    z-index: 30;
+    box-shadow: 0 18px 48px rgb(0 0 0 / 45%);
+  }
+}
+
+/* 编辑态给墙一点「正在编辑」的提示：虚线内边框（不改尺寸，不影响网格坐标） */
+.wall-pager[data-edit-mode='1'] {
+  outline: 1px dashed var(--bento-border-strong);
+  outline-offset: 6px;
+  border-radius: var(--bento-radius);
+}
+
+/* 从组件库拖到墙上悬停时：换成实线高亮，明确"松手就放这儿" */
+.wall-pager[data-drop-active='1'] {
+  outline: 2px solid var(--bento-accent);
+  background: color-mix(in srgb, var(--bento-accent) 8%, transparent);
+}
+
+.wall-grid {
+  position: relative;
+  display: block; /* RGL 绝对定位接管；网格模板只留给骨架用 */
+}
+
+/* —— 分组（group）：一个真正的容器 ——
+   页面是 12 列 CSS Grid，每组是它的一格（`grid-column: span N`），组内卡片在组自己的网格里排。
+   所以：组的高度 = 它的内容（`align-items: start` 让每行只到该行最高的那个块），
+   折叠只是把组体隐藏、留一条标题栏，下面自动上移 —— 这里**没有任何折叠位移的算术**。
+   标题住在组里面、组内网格上方，因此不占网格行。 */
+.wall-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bento-gap);
+  width: 100%;
+}
+
+/* 列数由 Dashboard 按断点写进 `--wall-cols`（桌面 12 / 平板 6 / 手机 3）：写死 12 列会让模型
+   （按断点算 span）和 CSS 各说一套，窄屏上块只占页面的一小块。 */
+.wall-block-line {
+  display: grid;
+  grid-template-columns: repeat(var(--wall-cols, 12), minmax(0, 1fr));
+  gap: var(--bento-gap);
+  align-items: start; /* 每行只到最高的那个块：矮的组不会把自己撑成邻居的高度 */
+  width: 100%;
+}
+
+.wall-block {
+  --wall-block-pad: 6px;
+  display: flex;
+  flex-direction: column;
+  /* 填满自己的网格轨道：`align-items: start` 只管纵向（组高 = 内容），宽度必须铺满 span 列，
+     否则块宽会跟着内容走，卡片的宽度就成了块宽的依据（循环）。 */
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--bento-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bento-inset) 30%, transparent);
+}
+
+/* 折叠：只留标题栏。行高于是缩到该行剩下的最高块 —— 这就是「折矮的不动、折高的上移一行」。 */
+.wall-block.is-collapsed .wall-block__body {
+  display: none;
+}
+
+.wall-block__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid color-mix(in srgb, var(--bento-border) 60%, transparent);
+}
+
+.wall-block.is-collapsed .wall-block__head {
+  border-bottom: 0;
+}
+
+.wall-block__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bento-text);
+}
+
+.wall-block__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  background: transparent;
+  border: 1px solid var(--bento-border-strong);
+  border-radius: 6px;
+  padding: 2px 6px;
+  color: var(--bento-text);
+}
+
+.wall-block__toggle,
+.wall-block__remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 6px;
+  color: var(--bento-text-dim);
+  background: transparent;
+}
+
+.wall-block__toggle:hover,
+.wall-block__remove:hover {
+  background: color-mix(in srgb, var(--bento-border) 60%, transparent);
+  color: var(--bento-text);
+}
+
+/* 折叠箭头：收起时朝右 */
+.wall-block__toggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.wall-block__remove {
+  display: none;
+}
+
+.wall-block__body {
+  padding: var(--wall-block-pad);
+  /* 块的**内容盒**宽度才是组内网格的宽度：边框和内边距不算数 */
+  min-width: 0;
+}
+
+/* 宽度测量宿主：铺满内容盒，组内网格的宽度由它量出来（见 GroupGrid） */
+.wall-block__grid-host {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 组内网格：RGL 自己绝对定位，容器高度由它按最后一行算出来 */
+.wall-block__grid {
+  position: relative;
+}
+
+/* 散卡块：不属于任何分组的卡片，满宽、无标题 */
+.wall-block--loose {
+  border: 0;
+  background: transparent;
+}
+
+/* 编辑态：虚线边框提示「这是一个组」，标题栏可改名，右下角可拉宽 */
+.wall-pager[data-edit-mode='1'] .wall-block {
+  border-style: dashed;
+}
+
+.wall-pager[data-edit-mode='1'] .wall-block__head {
+  cursor: default;
+}
+
+.wall-pager[data-edit-mode='1'] .wall-block__remove {
+  display: flex;
+}
+
+.wall-pager[data-edit-mode='1'] .wall-block__resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 14px;
+  height: 14px;
+  pointer-events: auto;
+  cursor: ew-resize;
+  border-right: 2px solid var(--bento-border-strong);
+  border-bottom: 2px solid var(--bento-border-strong);
+  border-bottom-right-radius: 8px;
+}
+
+.wall-pager[data-edit-mode='1'] .wall-block__resize:hover {
+  border-color: var(--bento-accent);
+}
+
+.wall-block {
+  position: relative;
+}
+
+.react-grid-item > .bento-card {
+  width: 100%;
+  height: 100%;
+}
+
+.react-grid-item.react-grid-placeholder {
+  background: color-mix(in srgb, var(--bento-accent) 30%, transparent);
+  border-radius: var(--bento-radius);
+  opacity: 1;
+}
+
+/* 编辑态下的卡片与图标样式：光标不再是 pointer，文字与图标不可选中，防止拖拽时意外选中文本。
+   不给 .bento-card__head 加额外 padding-right，保证编辑预览与关闭编辑后的布局完全一致；
+   编辑按钮改为仅在悬停/聚焦该卡片时浮现。 */
+.wall-pager[data-edit-mode='1'] .bento-card {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* —— 整块可拖（P3）——
+   编辑态下链接一律禁掉（图标不带 href、卡内链接不开），卡面除了拖动/缩放没有别的用处，
+   所以不再单独给一个 18px 的 ⠿ 手柄：整个格子就是拖拽面。
+   RGL 的 dragConfig.cancel 负责把「自己会吃鼠标」的三个角排除掉（尺寸键/移除键/缩放把）。 */
+.wall-pager[data-edit-mode='1'] .react-grid-item {
+  cursor: grab;
+}
+
+.wall-pager[data-edit-mode='1'] .react-grid-item:active {
+  cursor: grabbing;
+}
+
+/* 卡面里的可滚区/输入框仍按自己的光标来（grab 是「整块能拖」的提示，不是命令） */
+.wall-pager[data-edit-mode='1'] .bento-card__body {
+  cursor: inherit;
+}
+
+/* 移除按钮：编辑态才存在，默认隐藏以免遮挡卡头，悬停/聚焦该卡时浮现 */
+.bento-remove-handle {
+  display: none;
+}
+
+.wall-pager[data-edit-mode='1'] .bento-remove-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ink-danger) 14%, var(--bento-surface));
+  border: 1px solid color-mix(in srgb, var(--ink-danger) 35%, transparent);
+  color: var(--ink-danger-text);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, background 0.14s ease;
+}
+
+.wall-pager[data-edit-mode='1'] .react-grid-item:hover .bento-remove-handle,
+.wall-pager[data-edit-mode='1'] .react-grid-item:focus-within .bento-remove-handle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wall-pager[data-edit-mode='1'] .bento-remove-handle:hover {
+  background: color-mix(in srgb, var(--ink-danger) 24%, var(--bento-surface));
+}
+
+/* —— P2：尺寸磁贴（预设按钮 + 菜单）——
+   同样改为悬停/聚焦/展开时浮现，避免平时压在卡头文字上。 */
+.bento-size-handle {
+  display: none;
+}
+
+.wall-pager[data-edit-mode='1'] .bento-size-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  top: 5px;
+  right: 29px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  background: var(--bento-surface);
+  border: 1px solid var(--bento-border-strong);
+  color: var(--bento-text);
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wall-pager[data-edit-mode='1'] .react-grid-item:hover .bento-size-handle,
+.wall-pager[data-edit-mode='1'] .react-grid-item:focus-within .bento-size-handle,
+.wall-pager[data-edit-mode='1'] .bento-size-handle[aria-expanded='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.wall-pager[data-edit-mode='1'] .bento-size-handle:hover,
+.wall-pager[data-edit-mode='1'] .bento-size-handle[aria-expanded='true'] {
+  border-color: var(--bento-accent);
+  color: var(--ink-accent-text);
+}
+
+@media (hover: none) {
+  .wall-pager[data-edit-mode='1'] .bento-remove-handle,
+  .wall-pager[data-edit-mode='1'] .bento-size-handle {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.bento-size-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  width: 172px;
+  background: var(--bento-surface);
+  border: 1px solid var(--bento-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--bento-shadow-hover);
+}
+
+.bento-size-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--bento-text-dim);
+  padding: 2px 2px;
+}
+
+.bento-size-stepper__ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bento-size-menu .bento-size-stepper__ctrl button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  text-align: center;
+  border: 1px solid var(--bento-border);
+  font-size: 12px;
+}
+
+.bento-size-stepper__val {
+  min-width: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--bento-text);
+}
+
+.bento-size-quick {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.bento-size-menu .bento-size-quick button {
+  text-align: center;
+  padding: 4px 6px;
+  border: 1px solid var(--bento-border);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 透明遮罩：只负责「点外面关掉」，不能挡住菜单本身（z-index 低一档） */
+.bento-size-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+}
+
+.bento-size-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  font-size: 11px;
+  line-height: 1.3;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--bento-text);
+  cursor: pointer;
+}
+
+.bento-size-menu button:hover {
+  background: var(--bento-inset);
+}
+
+.bento-size-menu button.is-on {
+  border-color: var(--ink-accent);
+  background: var(--ink-accent-quiet);
+  color: var(--ink-accent-text);
+  font-weight: 600;
+}
+
+.bento-size-menu__hint {
+  padding: 4px 8px 2px;
+  border-top: 1px solid var(--bento-border);
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--bento-text-dim);
+}
+
+/* —— P2：自由缩放把（RGL 的 .react-resizable-handle）——
+   只在编辑态存在（resizeConfig.enabled = editMode）；默认那个 5px 小角标在深色卡面上几乎看不见，
+   这里换成实底提手，一眼能看出「角上能拉」。 */
+.wall-pager[data-edit-mode='1'] .react-grid-item > .react-resizable-handle {
+  width: 16px;
+  height: 16px;
+  opacity: 1;
+  z-index: 3;
+}
+
+.wall-pager[data-edit-mode='1'] .react-grid-item > .react-resizable-handle::after {
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--bento-accent);
+  border-bottom: 2px solid var(--bento-accent);
+}
+
+
+/* 页点（D7 ③）：方形小标签 —— 比一排彩色圆点安静，也和界面里其它控件同一套圆角。
+   当前页用「实心 + 反白」，有告警的页在右上角挂一个红点。 */
+.page-dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 0 2px;
+}
+
+.page-dots[data-page-nav-align='left'] {
+  justify-content: flex-start;
+}
+
+.page-dots__name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-dots button {
+  position: relative;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  background: transparent;
+  border: 1px solid var(--bento-border);
+  color: var(--bento-text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.page-dots button:hover {
+  background: var(--ink-4);
+  color: var(--bento-text);
+}
+
+.page-dots button[aria-current='page'] {
+  background: var(--ink-accent-strong);
+  border-color: var(--ink-accent-strong);
+  /* 实心底上的字色跟主按钮同一套：默认白，亮底皮肤（蜡笔橘 / 安全灯琥珀）改成深墨 */
+  color: var(--ink-accent-on);
+}
+
+.page-dots button[aria-current='page']:hover {
+  background: var(--ink-accent-solid);
+  border-color: var(--ink-accent-solid);
+}
+
+.page-dots button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* 编辑态：页点变成一体化的分段胶囊（[ 页名 | ✎ | × ]），避免角标大小不一和遮挡 */
+.page-dots__slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot {
+  height: 24px;
+  border-radius: var(--radius);
+  border: 1px solid var(--bento-border);
+  overflow: hidden;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot[data-active='1'] {
+  background: var(--ink-accent-strong);
+  border-color: var(--ink-accent-strong);
+}
+
+.page-dots[data-edit='1'] .page-dots__slot[data-renaming='1'] {
+  background: var(--bento-surface);
+  border-color: var(--ink-accent);
+  box-shadow: var(--ring);
+}
+
+.page-dots__input {
+  width: 96px;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--bento-text);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot > button {
+  height: 100%;
+  border: none;
+  border-radius: 0;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot > button[data-page-dot][aria-current='page'] {
+  background: transparent;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot > button[data-page-dot][aria-current='page']:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.page-dots .page-dots__rename,
+.page-dots .page-dots__remove {
+  min-width: 0;
+  width: 22px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--bento-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--bento-text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.page-dots[data-edit='1'] .page-dots__slot[data-active='1'] .page-dots__rename,
+.page-dots[data-edit='1'] .page-dots__slot[data-active='1'] .page-dots__remove {
+  color: var(--ink-accent-on);
+  border-left-color: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.page-dots .page-dots__rename:hover {
+  color: var(--bento-text);
+  background: var(--ink-4);
+}
+
+.page-dots[data-edit='1'] .page-dots__slot[data-active='1'] .page-dots__rename:hover {
+  color: var(--ink-accent-on);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.page-dots .page-dots__remove:hover {
+  color: var(--ink-danger-text);
+  background: color-mix(in srgb, var(--ink-danger) 14%, transparent);
+}
+
+.page-dots[data-edit='1'] .page-dots__slot[data-active='1'] .page-dots__remove:hover {
+  color: #fff;
+  background: rgba(220, 38, 38, 0.45);
+}
+
+.page-dots__add {
+  min-width: 26px;
+  height: 24px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--bento-border);
+  background: transparent;
+  color: var(--bento-text-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.page-dots__add:hover {
+  color: var(--bento-text);
+  border-color: var(--ink-accent);
+}
+
+.page-dots__alert {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-danger);
+  border: 1px solid var(--bento-bg);
+}
+
+/* ────────── 服务卡（homepage 的 service card）：图标 + 名字/说明 + 一行指标块 ──────────
+   比普通格子更紧：卡头 40px、正文一行块、无「更新时间 · 来源」那行元信息。
+   一页能放 4 列（w=3），视觉密度对齐 homepage。 */
+.bento-card--service .bento-card__head {
+  min-height: 44px;
+  padding: 11px 12px 9px;
+  gap: 8px;
+}
+
+/* 服务卡的状态只留一个点（文字进 tooltip）：别给它留出整行的高度 */
+.bento-card--service .bento-card__status {
+  gap: 0;
+  padding-left: 2px;
+}
+
+.bento-card--service .bento-card__icon {
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+}
+
+.bento-card__icon-img {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  object-fit: contain;
+  display: block;
+}
+
+/* 整卡链接：紧凑服务卡的点击面就是整张卡（不再要求精确点到标题文字）。
+   覆盖层压在内容下面、卡头控件上面见下一条规则。 */
+.bento-card__surface {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.bento-card__surface:focus-visible {
+  outline: 2px solid var(--bento-accent);
+  outline-offset: -2px;
+}
+
+/* **只**把真正可交互的东西压在覆盖层之上：紧凑卡的卡头占满整张卡（图标 + 两行字 + 状态点），
+   把整块卡头抬上来，等于覆盖层永远点不到 —— 第一版就是这么失效的（实测点击落在 HEADER 上）。 */
+.bento-card__actions,
+.bento-card__title a,
+[data-remove-handle],
+[data-size-menu],
+.bento-card--icon button {
+  position: relative;
+  z-index: 2;
+}
+
+/* 非图标形态的图标块自己就是链接，不需要覆盖层参与 */
+.bento-card--icon .bento-card__surface,
+.bento-card--icononly .bento-card__surface {
+  display: none;
+}
+
+/* 没有图片图标取首字母（homepage 的 abbr 行为） */
+.bento-card__monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--ink-4);
+  color: var(--ink-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.bento-card--service .bento-card__body {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 12px;
+}
+
+.bento-card--service .bento-card__blocks {
+  margin-block: auto;
+}
+
+/* 服务卡的每一格指标**居中**（homepage 的卡就是这样）：格子是等宽的 1fr，文字靠左时右半边会空出来，
+   四块数字看起来像贴着左边排了一列。 */
+.bento-card--service .bento-card__block {
+  /* 只居中文字，不居中「盒」：标签/数值是撑满格宽的 flex 项，靠 text-align 居中时省略号仍然生效；
+     换成 align-items: center 会让它们按内容宽度摆放，宽数字（122647）在窄格里直接横向溢出（实测 390px）。 */
+  text-align: center;
+}
+
+/* 三块（或五块）指标时最后一块会单独占一行：让它横跨整行居中，而不是缩在左半边。
+   只在「两列」的宽度区间里这么做 —— 三列能排下时（≥ 3×64 + 2×10 = 212px）本来就没有落单的那块，
+   用容器查询把两个区间分开，不靠猜卡片宽度。 */
+@container (max-width: 211px) {
+  .bento-card--service .bento-card__blocks > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 服务卡的指标比普通格子宽松一档：它最多四块、卡里也有地方，10px 的标签在这个尺寸下偏小 */
+.bento-card--service .bento-card__block-label {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+/* 数值保持 17px：18px 时三位数的「122647」在 3 列宽（65px）就差 3px，会被省略号截成「1226…」 */
+
+.bento-card--service .bento-card__blocks {
+  gap: 4px 10px;
+}
+
+
+
+/* 没有 blocks、没有备注的卡（链接 / 只 ping 的服务）就只剩卡头：卡头占满整张卡、垂直居中、
+   不要分隔线 —— 图标 + 两行字 + 状态点，跟 homepage 一样。 */
+.bento-card--service:has(.bento-card__head) .bento-card__body:empty {
+  display: none;
+}
+
+.bento-card--service:has(.bento-card__body:empty) .bento-card__head {
+  flex: 1;
+  border-bottom: none;
+  min-height: 0;
+}
+
+.bento-card--service:has(.bento-card__body:empty) .bento-card__subtitle {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+/* An embedded card: the frame is the body, so it takes the whole area and keeps the card's radius. */
+.bento-card__embed {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 96px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color-scheme: dark light;
+}
+
+.bento-card__blocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 4px 10px;
+}
+
+.bento-card__block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bento-card__block-label {
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--ink-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bento-card__block-value {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 块着色（homepage 的 `highlight`）：命中阈值的那一格上色；`valueOnly` 时标签保持原色 */
+.bento-card__block-value.is-ok { color: var(--ink-ok-text); }
+.bento-card__block-value.is-warn { color: var(--ink-warn-text); }
+.bento-card__block-value.is-alert { color: var(--ink-danger-text); }
+.bento-card__block-label.is-ok { color: var(--ink-ok-text); }
+.bento-card__block-label.is-warn { color: var(--ink-warn-text); }
+.bento-card__block-label.is-alert { color: var(--ink-danger-text); }
+
+/* 图标形态（homepage 的 `iconsOnly` 书签）：整张卡只有一个图标/字母块，没有标题、说明、状态点 */
+.bento-card--icononly .bento-card__head {
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
+  min-height: 0;
+  border-bottom: none;
+}
+
+.bento-card--icononly .bento-card__icon {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+}
+
+.bento-card--icononly .bento-card__icon-img {
+  width: 44%;
+  height: 44%;
+  border-radius: 8px;
+}
+
+.bento-card--icononly .bento-card__monogram {
+  width: 44%;
+  height: 44%;
+  border-radius: 8px;
+  font-size: 15px;
+}
+
+.bento-card--icononly .bento-card__titles,
+.bento-card--icononly .bento-card__body {
+  display: none;
+}
+
+.bento-card__notes {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--ink-text-3);
+}
+
+/* 配置文件的提示条（wall.yaml / wall.layout.json 是配置的真相，不是 localStorage）——
+   两件事只因为「配置在文件里」才会发生：手改完没过校验、以及编辑态里文件被外部改了。
+   都摆在这里，不弹窗、不抢焦点：告警一行、冲突行带一个「重新载入」按钮。 */
+/* 插件面板够不着时的横幅：**不替换** iframe，只说明原因（探针是建议性的，不能拿它决定要不要挂面板） */
+.panel-warn {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--ink-warn) 40%, transparent);
+  border-radius: var(--radius);
+  background: var(--ink-warn-quiet);
+  color: var(--ink-warn-text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.panel-warn .ui-meta {
+  flex: 1 1 100%;
+  color: var(--ink-text-2);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.wall-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--bento-border);
+  border-radius: var(--radius);
+  background: var(--ink-3);
+  color: var(--bento-text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wall-notice__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wall-notice__row--warn {
+  color: var(--ink-warn-text);
+}
+
+/* 拖到视口边缘的高亮（命令式 attr，拖拽中不走 React）：松手翻到相邻页 */
+.wall-pager::before,
+.wall-pager::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 40px;
+  width: 56px;
+  pointer-events: none;
+  z-index: 5;
+  border-radius: var(--radius);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.wall-pager::before {
+  left: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bento-accent) 38%, transparent), transparent);
+}
+
+.wall-pager::after {
+  right: 0;
+  background: linear-gradient(270deg, color-mix(in srgb, var(--bento-accent) 38%, transparent), transparent);
+}
+
+.wall-pager[data-drag-edge='left']::before,
+.wall-pager[data-drag-edge='right']::after {
+  opacity: 1;
+}
+
+/* 文件夹块：前 4 个成员 2×2 叠拼（手机同款） */
+.bento-folder {
+  cursor: pointer;
+}
+
+.bento-folder__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.bento-folder__mini {
+  width: 20px;
+  height: 20px;
+  font-size: 15px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bento-inset);
+  border-radius: var(--radius);
+  object-fit: contain;
+  color: var(--bento-text-dim);
+}
+
+/* 文件夹浮层：贴在墙右上角的小面板（成员打开/移出、重命名、解散） */
+.folder-overlay {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 50;
+  width: min(320px, calc(100% - 16px));
+  background: var(--bento-surface);
+  border: 1px solid var(--bento-border-strong);
+  border-radius: var(--bento-radius);
+  box-shadow: var(--bento-shadow-hover);
+  padding: 10px;
+}
+
+.folder-overlay__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.folder-overlay__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bento-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-overlay__count {
+  font-size: 11px;
+  color: var(--bento-text-dim);
+}
+
+.folder-overlay__head button,
+.folder-overlay__list li > button {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  background: var(--bento-inset);
+  border: 1px solid var(--bento-border);
+  color: var(--bento-text-dim);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.folder-overlay__head button:hover,
+.folder-overlay__list li > button:hover {
+  color: var(--bento-text);
+  border-color: var(--bento-border-strong);
+}
+
+.folder-overlay__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 46vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.folder-overlay__list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-overlay__open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--bento-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.folder-overlay__open:hover {
+  background: var(--bento-inset);
+}
+
+.folder-overlay__label {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-overlay__empty {
+  font-size: 12px;
+  color: var(--bento-text-dim);
+  padding: 6px 8px;
+}

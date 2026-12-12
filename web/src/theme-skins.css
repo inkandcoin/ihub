@@ -1,0 +1,408 @@
+/* 皮肤（skin）：在「日间 / 夜间」之上再叠一整套配色。
+
+   开关是 `<html data-skin>`（App.tsx 写，值来自 wall.yaml 的 `appearance.skin`），和
+   `<html data-theme="dark|light">` **正交**：
+
+     data-theme  决定亮暗方向（浅底深字 / 深底亮字），theme-light.css 负责；
+     data-skin   决定这是谁家的配色（苔绿 / 赛博朋克 / 潜影 / 朱砂），这个文件负责。
+
+   约定与 theme-light.css 一样：**只覆盖令牌**，组件一行都不改。皮肤除了颜色，还可以顺手改圆角与
+   阴影（赛博朋克是切角，朱砂是方正），但不许改布局尺寸。
+
+   新增一个皮肤 = 这里加 dark / light 两块 + `panelPrefs.ts` 的 SKINS 加一个 id，
+   设置页、墙头自定义弹层、`wall.yaml: appearance.skin` 都按 id 自动长出来。
+
+   底色变量沿用 design.css 的语汇：
+     --ink-0 窗口底 / --ink-1 内容区底 / --ink-2 卡片面 / --ink-3 卡内凹陷 / --ink-4 悬停选中底
+   语义变量成对使用：`--ink-ok(-text/-quiet)` / `--ink-warn(…)` / `--ink-danger(…)/`，
+   强调色五件套：`accent`（描边、焦点）`accent-strong`（实心主按钮底）`accent-solid`（悬停）
+   `accent-quiet`（极弱底）`accent-text`（当文字用）`accent-on`（压在实心底上的字色，缺省白）。 */
+
+/* ── 桥接：面板里还在用的历史 Tailwind 文字色 ─────────────────────
+   默认皮肤不碰（苔绿就是它）；其余皮肤把「绿 / 黄 / 红 / 蓝 / 紫」换成当前皮肤的状态色，
+   否则赛博朋克主题里会突然冒出一句 Tailwind 绿。深浅两边都适用：
+   浅色的扁平映射在 theme-light.css，本文件的规则特异性更高且后加载，直接盖住它。 */
+:root[data-skin]:not([data-skin='ihub']):not([data-skin='moss']) :is([class*='text-emerald'], [class*='text-green']) {
+  color: var(--ink-ok-text);
+}
+:root[data-skin]:not([data-skin='ihub']):not([data-skin='moss']) [class*='text-amber'] {
+  color: var(--ink-warn-text);
+}
+:root[data-skin]:not([data-skin='ihub']):not([data-skin='moss']) [class*='text-red'] {
+  color: var(--ink-danger-text);
+}
+:root[data-skin]:not([data-skin='ihub']):not([data-skin='moss']) :is([class*='text-sky'], [class*='text-blue'], [class*='text-violet']) {
+  color: var(--ink-accent-text);
+}
+
+/* ══ 苔绿 / moss ══════════════════════════════════════════════════
+   保留原 yhub 时代的经典冷灰 + 苔绿方案，作为可选皮肤继续提供。 */
+
+:root[data-skin='moss'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --ink-0: #0e0f12;
+  --ink-1: #131418;
+  --ink-2: #17191e;
+  --ink-3: #1d2026;
+  --ink-4: #262a31;
+
+  --ink-line: #262a31;
+  --ink-line-strong: #353a43;
+
+  --ink-text: #e8eaed;
+  --ink-text-2: #a9afba;
+  --ink-text-3: #a2a8b3;
+
+  --ink-accent: #6ba57f;
+  --ink-accent-strong: #4a7d5d;
+  --ink-accent-solid: #3f6b4f;
+  --ink-accent-quiet: #1a231d;
+  --ink-accent-text: #9cc3a6;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #3ecf8e;
+  --ink-ok-text: #5fd8a4;
+  --ink-ok-quiet: #16261f;
+  --ink-warn: #e8b339;
+  --ink-warn-text: #eec25c;
+  --ink-warn-quiet: #2a2315;
+  --ink-danger: #f0616d;
+  --ink-danger-text: #f58a93;
+  --ink-danger-quiet: #2c1a1c;
+}
+
+:root[data-skin='moss'][data-theme='light'] {
+  color-scheme: light;
+
+  --ink-0: #f4f5f7;
+  --ink-1: #fafafa;
+  --ink-2: #ffffff;
+  --ink-3: #f1f2f4;
+  --ink-4: #eceef1;
+
+  --ink-line: #e3e5e9;
+  --ink-line-strong: #cdd1d7;
+
+  --ink-text: #181a1f;
+  --ink-text-2: #52565e;
+  --ink-text-3: #595e66;
+
+  --ink-accent: #4e7a5c;
+  --ink-accent-strong: #4e7a5c;
+  --ink-accent-solid: #41684e;
+  --ink-accent-quiet: #eef4ef;
+  --ink-accent-text: #3d6b4f;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #16a34a;
+  --ink-ok-text: #15803d;
+  --ink-ok-quiet: #eefaf2;
+  --ink-warn: #b45309;
+  --ink-warn-text: #92400e;
+  --ink-warn-quiet: #fff8e8;
+  --ink-danger: #dc2626;
+  --ink-danger-text: #b91c1c;
+  --ink-danger-quiet: #fdf1f1;
+}
+
+/* ══ 赛博朋克 / cyber ══════════════════════════════════════════════
+   霓虹青负责「选中 / 焦点 / 活动边」，洋红负责「主行动」，底色是带紫的夜城黑。
+   实心按钮压白字（洋红够深，7.5:1），切角圆角 4px —— 这是被切出来的界面，不是圆润的。 */
+
+:root[data-skin='cyber'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --ink-0: #06050b;
+  --ink-1: #0a0913;
+  --ink-2: #100e1c;
+  --ink-3: #171428;
+  --ink-4: #201c38;
+
+  --ink-line: #262146;
+  --ink-line-strong: #3a3466;
+
+  --ink-text: #eae7ff;
+  --ink-text-2: #a9a3c9;
+  --ink-text-3: #a29cbf;
+
+  --ink-accent: #2ae7ff;
+  --ink-accent-strong: #a3115c;
+  --ink-accent-solid: #7d0c46;
+  --ink-accent-quiet: #0d2630;
+  --ink-accent-text: #5ff3ff;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #3ee6a8;
+  --ink-ok-text: #6bffb8;
+  --ink-ok-quiet: #0d241c;
+  --ink-warn: #f7c948;
+  --ink-warn-text: #ffd76a;
+  --ink-warn-quiet: #2a2110;
+  --ink-danger: #ff4d6d;
+  --ink-danger-text: #ff8095;
+  --ink-danger-quiet: #2c0f16;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 55%);
+  --shadow-2: 0 12px 32px -14px rgb(0 0 0 / 80%), 0 1px 2px rgb(0 0 0 / 55%);
+
+  --radius-sm: 2px;
+  --radius: 4px;
+  --radius-lg: 4px;
+}
+
+/* 日间 = 「霓虹白昼」：冷白上还是那两支霓虹，只是压在浅底上要收一档饱和度 */
+:root[data-skin='cyber'][data-theme='light'] {
+  color-scheme: light;
+
+  --ink-0: #eceff8;
+  --ink-1: #f5f6fb;
+  --ink-2: #ffffff;
+  --ink-3: #eceef7;
+  --ink-4: #e2e5f2;
+
+  --ink-line: #dcdfef;
+  --ink-line-strong: #c3c8e0;
+
+  --ink-text: #14121f;
+  --ink-text-2: #4f4c68;
+  --ink-text-3: #565370;
+
+  --ink-accent: #0f9fbf;
+  --ink-accent-strong: #c2185b;
+  --ink-accent-solid: #a30f4b;
+  --ink-accent-quiet: #e8f7fb;
+  --ink-accent-text: #0b6f86;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #0e9f6e;
+  --ink-ok-text: #0a7a54;
+  --ink-ok-quiet: #e9faf3;
+  --ink-warn: #b45309;
+  --ink-warn-text: #92400e;
+  --ink-warn-quiet: #fff8e8;
+  --ink-danger: #dc2626;
+  --ink-danger-text: #b91c1c;
+  --ink-danger-quiet: #fdf1f1;
+
+  --shadow-1: 0 1px 2px rgb(24 20 48 / 8%);
+  --shadow-2: 0 8px 24px -12px rgb(24 20 48 / 22%), 0 1px 2px rgb(24 20 48 / 8%);
+
+  --radius-sm: 2px;
+  --radius: 4px;
+  --radius-lg: 4px;
+}
+
+/* ══ 潜影 / sublucis ══════════════════════════════════════════════
+   配色取自 Sublucis 的暗房：潜影是「已曝光未显影」的影像，只有在安全灯下才看得见。
+   底色是低彩度的暖石墨 / 相纸灰 —— 看照片时不能给照片染色；强调色是安全灯的琥珀。
+   琥珀很亮，压在它上面的字必须是深色，所以 accent-on 是 #241505 而不是白。 */
+
+:root[data-skin='sublucis'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --ink-0: #1a1816;
+  --ink-1: #1c1a18;
+  --ink-2: #232120;
+  --ink-3: #2d2a28;
+  --ink-4: #35312e;
+
+  --ink-line: #2e2b28;
+  --ink-line-strong: #3a3632;
+
+  --ink-text: #ece9e4;
+  --ink-text-2: #b6b1a9;
+  --ink-text-3: #a8a29a;
+
+  --ink-accent: #ee9a3a;
+  --ink-accent-strong: #ee9a3a;
+  --ink-accent-solid: #f5b05f;
+  --ink-accent-quiet: #322a1e;
+  --ink-accent-text: #f0b060;
+  --ink-accent-on: #241505;
+
+  --ink-ok: #7cc49a;
+  --ink-ok-text: #8fd0a9;
+  --ink-ok-quiet: #1e2a22;
+  --ink-warn: #e3c04f;
+  --ink-warn-text: #eccf74;
+  --ink-warn-quiet: #2a2416;
+  --ink-danger: #f0705f;
+  --ink-danger-text: #ff8b7c;
+  --ink-danger-quiet: #2b1a16;
+
+  --shadow-1: 0 2px 8px rgb(0 0 0 / 28%);
+  --shadow-2: 0 16px 44px -16px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 28%);
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+}
+
+/* 日间 = 「相纸」：页面是暖灰的相纸，放内容的表面是白的；琥珀换成能压在白上的深一档 */
+:root[data-skin='sublucis'][data-theme='light'] {
+  color-scheme: light;
+
+  --ink-0: #e7e6e2;
+  --ink-1: #f7f6f2;
+  --ink-2: #ffffff;
+  --ink-3: #f4f3ef;
+  --ink-4: #edebe6;
+
+  --ink-line: #dedbd5;
+  --ink-line-strong: #c9c4bc;
+
+  --ink-text: #24211d;
+  --ink-text-2: #55514a;
+  --ink-text-3: #66615a; /* 相纸底上的弱文字：比参考的 #6c675f 再深一档（那档在窗口底上只有 4.49:1） */
+
+  --ink-accent: #a64e07;
+  --ink-accent-strong: #a64e07;
+  --ink-accent-solid: #8f4305;
+  --ink-accent-quiet: #fdf0e2;
+  --ink-accent-text: #a64e07;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #23744a;
+  --ink-ok-text: #23744a;
+  --ink-ok-quiet: #eaf4ee;
+  --ink-warn: #7f6200;
+  --ink-warn-text: #7f6200;
+  --ink-warn-quiet: #fbf5e3;
+  --ink-danger: #bf2f24;
+  --ink-danger-text: #bf2f24;
+  --ink-danger-quiet: #fbeceb;
+
+  --shadow-1: 0 1px 4px rgb(40 34 26 / 10%);
+  --shadow-2: 0 16px 48px -24px rgb(40 34 26 / 22%), 0 1px 4px rgb(40 34 26 / 10%);
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+}
+
+/* ══ 朱砂 / vermilion ═════════════════════════════════════════════
+   墨与朱砂：夜里的砚台黑 + 一方朱砂印，白天是宣纸 + 朱砂。
+   比绿色更有骨相、比霓虹更耐看 —— 朱砂只出现在焦点、选中与主行动上，其余全是墨色。
+   墨色里带一点红，纸色里带一点黄，所以「黑」不是冷黑，「白」也不是冷白。圆角收得比方正更方一点。 */
+
+:root[data-skin='vermilion'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --ink-0: #0d0b0a;
+  --ink-1: #141110;
+  --ink-2: #1a1615;
+  --ink-3: #221d1b;
+  --ink-4: #2c2523;
+
+  --ink-line: #2a2422;
+  --ink-line-strong: #3d3431;
+
+  --ink-text: #f2ece3;
+  --ink-text-2: #b7aca0;
+  --ink-text-3: #ada196;
+
+  --ink-accent: #ef5645;
+  --ink-accent-strong: #c9372b;
+  --ink-accent-solid: #a82c22;
+  --ink-accent-quiet: #2a1512;
+  --ink-accent-text: #f08a78;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #4ec9a0;
+  --ink-ok-text: #6fd9b4;
+  --ink-ok-quiet: #12261f;
+  --ink-warn: #e0b04a;
+  --ink-warn-text: #ecc470;
+  --ink-warn-quiet: #2a2213;
+  --ink-danger: #ff5f6d;
+  --ink-danger-text: #ff8d97;
+  --ink-danger-quiet: #2c1418;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 45%);
+  --shadow-2: 0 10px 28px -14px rgb(0 0 0 / 70%), 0 1px 2px rgb(0 0 0 / 45%);
+
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-lg: 6px;
+}
+
+/* 日间 = 「宣纸」：纸是暖米白，墨是带红的老墨，朱砂压成能直接当文字的红 */
+:root[data-skin='vermilion'][data-theme='light'] {
+  color-scheme: light;
+
+  --ink-0: #efe9dd;
+  --ink-1: #f7f2e8;
+  --ink-2: #fffdf8;
+  --ink-3: #f2ecdf;
+  --ink-4: #ece4d5;
+
+  --ink-line: #e5ddcc;
+  --ink-line-strong: #cfc4ae;
+
+  --ink-text: #211d1a;
+  --ink-text-2: #554e46;
+  --ink-text-3: #5c554c;
+
+  --ink-accent: #b3372a;
+  --ink-accent-strong: #b3372a;
+  --ink-accent-solid: #96261c;
+  --ink-accent-quiet: #fbeeea;
+  --ink-accent-text: #a2311f;
+  --ink-accent-on: #ffffff;
+
+  --ink-ok: #2f7a52;
+  --ink-ok-text: #29704a;
+  --ink-ok-quiet: #e9f4ee;
+  --ink-warn: #8a6208;
+  --ink-warn-text: #8a6208;
+  --ink-warn-quiet: #fdf5e2;
+  --ink-danger: #c02b1f;
+  --ink-danger-text: #c02b1f;
+  --ink-danger-quiet: #fbebe8;
+
+  --shadow-1: 0 1px 2px rgb(60 44 30 / 10%);
+  --shadow-2: 0 8px 22px -14px rgb(60 44 30 / 28%), 0 1px 2px rgb(60 44 30 / 10%);
+
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-lg: 6px;
+}
+
+/* ── 皮肤色片（设置页 / 墙头弹层的选择器）───────────────────────
+   色片只在 CSS 里定义，组件只写 data-skin-swatch="<id>"：配色的唯一真相仍然在这份文件里。 */
+[data-skin-swatch] {
+  --sw-bg: var(--ink-2);
+  --sw-accent: var(--ink-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--sw-bg);
+  border: 1px solid rgb(127 127 127 / 35%);
+  box-shadow: inset 0 0 0 3px var(--sw-accent);
+}
+
+[data-skin-swatch='ihub'] {
+  --sw-bg: #1a1b1e;
+  --sw-accent: #1c3b57;
+}
+[data-skin-swatch='moss'] {
+  --sw-bg: #17191e;
+  --sw-accent: #6ba57f;
+}
+[data-skin-swatch='cyber'] {
+  --sw-bg: #100e1c;
+  --sw-accent: #2ae7ff;
+}
+[data-skin-swatch='sublucis'] {
+  --sw-bg: #232120;
+  --sw-accent: #ee9a3a;
+}
+[data-skin-swatch='vermilion'] {
+  --sw-bg: #1a1615;
+  --sw-accent: #ef5645;
+}

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "example",
+      "name": "Example Plugin",
+      "author": "you",
+      "description": "Replace this entry with your plugin. `repo` points at a GitHub repository, and `version` must match plugin.json in that repo (every plugin currently declares `0.1.0`).",
+      "repo": "owner/ihub-plugin-example",
+      "version": "0.1.0",
+      "min_ihub": "0.1.0",
+      "category": "tools"
+    }
+  ]
+}

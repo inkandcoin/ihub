@@ -1,0 +1,212 @@
+import { useMemo, useState, type ReactNode } from 'react'
+import { useI18n } from '../i18n'
+import { Icon } from './icons/Icon'
+import { ToolIcon } from './icons/ToolIcon'
+
+/**
+ * Component library (part of desktop edit mode): everything **not currently on the desktop**,
+ * click once (or drag) to place it onto the desktop whitelist.
+ *
+ * Rendering and callbacks only: finding a free slot and persisting belongs to Dashboard,
+ * the one place that knows the layout. This panel touches neither localStorage nor the backend.
+ */
+
+export interface LibraryItem {
+  id: string
+  title: string
+  /** Icon glyph (emoji or image URL); falls back to the category when a cell has no icon */
+  icon: string
+  kind: 'cell' | 'icon'
+  /** Owning app / plugin / category identifier */
+  appId?: string
+  /** Owning app / plugin / module name, used as the group heading (e.g. zdic, service monitor) */
+  appName?: string
+  /** The owning app's main icon */
+  appIcon?: string
+  /** Drawer group heading (appName preferred, group as fallback) */
+  group: string
+  /** Default grid footprint label (e.g. "2×1", "3×2", "6×2") */
+  sizeLabel: string
+}
+
+export interface ComponentLibraryProps {
+  items: LibraryItem[]
+  /** Click = place back on the desktop (a free slot is found automatically) */
+  onAdd: (id: string) => void
+  /** Appearance & layout settings rendered in the second drawer tab */
+  customizePanel?: ReactNode
+  /** Rendered inside the unified App sidebar instead of a standalone card */
+  inSidebar?: boolean
+}
+
+export default function ComponentLibrary({ items, onAdd, customizePanel, inSidebar = false }: ComponentLibraryProps) {
+  const { t } = useI18n()
+  const [tab, setTab] = useState<'library' | 'customize'>('library')
+  const [query, setQuery] = useState('')
+  /** The item being dragged (payload travels in dataTransfer; this only drives visuals) */
+  const [dragging, setDragging] = useState<string | null>(null)
+
+  interface AppGroup {
+    key: string
+    name: string
+    icon?: string
+    items: LibraryItem[]
+  }
+
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const filtered = q
+      ? items.filter(
+          (i) =>
+            i.title.toLowerCase().includes(q) ||
+            i.id.toLowerCase().includes(q) ||
+            (i.appName && i.appName.toLowerCase().includes(q)),
+        )
+      : items
+
+    const map = new Map<string, AppGroup>()
+    for (const item of filtered) {
+      const key = item.appId || item.appName || item.group
+      const name = item.appName || item.group
+      const icon = item.appIcon || (item.kind === 'icon' ? item.icon : undefined)
+      if (!map.has(key)) {
+        map.set(key, { key, name, icon, items: [] })
+      }
+      map.get(key)!.items.push(item)
+    }
+
+    // Icons (launch entries) first, then cards/status cells, each alphabetically
+    for (const g of map.values()) {
+      g.items.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'icon' ? -1 : 1
+        return a.title.localeCompare(b.title)
+      })
+    }
+
+    return [...map.values()]
+  }, [items, query])
+
+  return (
+    <aside
+      data-component-library
+      aria-label={t('dashboard.library')}
+      className={
+        inSidebar
+          ? 'bento-library flex min-h-0 w-full flex-1 flex-col bg-transparent'
+          : 'bento-library w-64 shrink-0 flex flex-col rounded-[var(--radius-lg)] border border-[var(--ink-line-strong)] bg-[var(--ink-2)]'
+      }
+    >
+      <header className="flex items-center gap-1 border-b border-[var(--ink-line)] p-1.5">
+        <button
+          type="button"
+          onClick={() => setTab('library')}
+          aria-pressed={tab === 'library'}
+          className={`flex flex-1 items-center justify-center gap-1.5 rounded-[var(--radius)] px-2 py-1.5 text-[12px] font-medium transition-colors ${
+            tab === 'library'
+              ? 'bg-[var(--ink-accent-quiet)] text-[var(--ink-accent-text)]'
+              : 'text-[var(--ink-text-2)] hover:bg-[var(--ink-3)] hover:text-[var(--ink-text)]'
+          }`}
+        >
+          <Icon name="library" size={13} />
+          <span>{t('dashboard.library')}</span>
+          {items.length > 0 && (
+            <span className="ui-badge ui-badge--identity">{items.length}</span>
+          )}
+        </button>
+        {customizePanel && (
+          <button
+            type="button"
+            data-pref-trigger
+            onClick={() => setTab('customize')}
+            aria-pressed={tab === 'customize'}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-[var(--radius)] px-2 py-1.5 text-[12px] font-medium transition-colors ${
+              tab === 'customize'
+                ? 'bg-[var(--ink-accent-quiet)] text-[var(--ink-accent-text)]'
+                : 'text-[var(--ink-text-2)] hover:bg-[var(--ink-3)] hover:text-[var(--ink-text)]'
+            }`}
+          >
+            <Icon name="palette" size={13} />
+            <span>{t('dashboard.customize.title')}</span>
+          </button>
+        )}
+      </header>
+
+      {tab === 'customize' && customizePanel ? (
+        customizePanel
+      ) : (
+        <>
+          <div className="border-b border-[var(--ink-line)] px-3 py-2">
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('dashboard.library.searchPlaceholder')}
+              aria-label={t('dashboard.library.searchAria')}
+              className="ui-input"
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-auto p-2">
+            {items.length === 0 ? (
+              <div className="px-2 py-6 text-center ui-meta">
+                {t('dashboard.library.empty')}
+              </div>
+            ) : groups.length === 0 ? (
+              <div className="px-2 py-6 text-center ui-meta">{t('dashboard.library.noMatch')}</div>
+            ) : (
+              groups.map((group) => (
+                <section key={group.key} className="mb-3.5">
+                  <div className="flex items-center gap-1.5 px-1 pb-1.5 text-[11px] font-medium text-[var(--ink-text-3)]">
+                    <ToolIcon icon={group.icon} fallback="folder" size={13} />
+                    <span className="truncate">{group.name}</span>
+                    <span className="ml-auto ui-mono">{group.items.length}</span>
+                  </div>
+                  <div className="space-y-1">
+                    {group.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-library-item={item.id}
+                        draggable
+                        onDragStart={(e) => {
+                          // Two payloads: the custom MIME this component reads, plus text/plain as a
+                          // fallback that also makes the browser start the drag. The wall handles the drop.
+                          e.dataTransfer.setData('application/x-ihub-component', item.id)
+                          e.dataTransfer.setData('text/plain', item.id)
+                          e.dataTransfer.effectAllowed = 'copy'
+                          setDragging(item.id)
+                        }}
+                        onDragEnd={() => setDragging(null)}
+                        onClick={() => onAdd(item.id)}
+                        title={t('dashboard.library.itemTooltip', { title: item.title })}
+                        className={`flex w-full items-center gap-2 rounded-[var(--radius)] border px-2 py-1.5 text-left transition-colors ${
+                          dragging === item.id
+                            ? 'border-[var(--ink-accent)] bg-[var(--ink-accent-quiet)] opacity-60'
+                            : 'border-[var(--ink-line)] bg-[var(--ink-3)] hover:bg-[var(--ink-4)]'
+                        }`}
+                      >
+                        <ToolIcon icon={item.icon} fallback={item.kind === 'icon' ? 'plugin' : 'library'} size={14} />
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--ink-text)]">
+                          {item.title}
+                        </span>
+                        <span className="shrink-0 ui-badge">
+                          {item.kind === 'icon' ? t('dashboard.library.iconBadge') : item.sizeLabel}
+                        </span>
+                        <Icon name="plus" size={12} className="shrink-0 text-[var(--ink-text-3)]" />
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
+
+          <footer className="border-t border-[var(--ink-line)] px-3 py-2 ui-meta leading-relaxed">
+            {t('dashboard.library.footerPrefix')}
+            <b className="font-normal text-[var(--ink-text-2)]">{t('dashboard.library.footerBold')}</b>
+            {t('dashboard.library.footerSuffix')}
+          </footer>
+        </>
+      )}
+    </aside>
+  )
+}

@@ -1,0 +1,31 @@
+export const en = {
+  'common.cancel': 'Cancel',
+  'common.confirm': 'Confirm',
+  'common.delete': 'Delete',
+  'common.close': 'Close',
+  'common.save': 'Save',
+  'common.reset': 'Reset',
+  'common.retry': 'Retry',
+  'common.loading': 'Loading…',
+  'common.unknown': 'Unknown',
+  'common.copy': 'Copy',
+  'common.copied': 'Copied',
+  'common.yes': 'Yes',
+  'common.no': 'No',
+}
+
+export const zhCN = {
+  'common.cancel': '取消',
+  'common.confirm': '确定',
+  'common.delete': '删除',
+  'common.close': '关闭',
+  'common.save': '保存',
+  'common.reset': '恢复默认',
+  'common.retry': '重试',
+  'common.loading': '加载中…',
+  'common.unknown': '未知',
+  'common.copy': '复制',
+  'common.copied': '已复制',
+  'common.yes': '是',
+  'common.no': '否',
+}

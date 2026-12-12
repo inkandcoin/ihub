@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-in-finder"
+description = "Enables the open_in_finder command without any pre-configured scope."
+commands.allow = ["open_in_finder"]
+
+[[permission]]
+identifier = "deny-open-in-finder"
+description = "Denies the open_in_finder command without any pre-configured scope."
+commands.deny = ["open_in_finder"]

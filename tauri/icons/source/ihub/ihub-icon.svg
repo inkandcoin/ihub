@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ihub 图标 — 大尺寸（≥64px，24×24，自包含）
+  构图与单色件一致（极简「i」印章：亮铜金圆点 + 钢笔蓝立柱），
+  与 Ink & Coin 品牌色系一致。
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" role="img" aria-labelledby="ihub-icon-title">
+  <title id="ihub-icon-title">ihub</title>
+  <g>
+    <rect x="9.1" y="11.1" width="5.8" height="9.4" rx="1.8" fill="#1C3B57"/>
+    <circle cx="12" cy="6.4" r="2.9" fill="#D9A443"/>
+  </g>
+</svg>

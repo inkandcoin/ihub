@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ihub 图标 — 单色件（24×24，自包含，currentColor）
+  构图：极简「i」印章 —— 上方圆点（中枢焦点）+ 下方厚实圆角立柱；
+  仅由 2 个纯几何图形构成，无第三方图形，在 16px 标签页与菜单栏下依然锐利。
+  用法：≤32px / 菜单栏 / 标签页 / 单色印刷。默认色 #1C3B57（钢笔蓝）。
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" color="#1C3B57" role="img" aria-label="ihub">
+  <g fill="currentColor">
+    <rect x="9.1" y="11.1" width="5.8" height="9.4" rx="1.8"/>
+    <circle cx="12" cy="6.4" r="2.9"/>
+  </g>
+</svg>

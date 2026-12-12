@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-settings-path"
+description = "Enables the get_settings_path command without any pre-configured scope."
+commands.allow = ["get_settings_path"]
+
+[[permission]]
+identifier = "deny-get-settings-path"
+description = "Denies the get_settings_path command without any pre-configured scope."
+commands.deny = ["get_settings_path"]
