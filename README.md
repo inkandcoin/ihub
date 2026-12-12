@@ -33,6 +33,10 @@ uv run ihub gui --no-open    # server only (--dev: API only, --port N: another p
 uv tool install . --force    # optional: `ihub` on PATH from any directory
 ```
 
+`uv tool install .` builds a wheel, and the wheel force-includes the built frontend and the
+capsules — so run `make web capsules` first (or `make wheel`). The same reason makes
+`pip install git+https://github.com/inkandcoin/ihub` fail: those artifacts are not in git, by design.
+
 MCP client setup:
 
 ```json
