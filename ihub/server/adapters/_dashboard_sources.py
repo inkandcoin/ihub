@@ -29,13 +29,16 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from ihub.i18n import tr, tr_at
 
-from . import ToolError, plugin_tiles
+from . import ToolError, _tool_status, plugin_tiles
+from ._plugin_locks import lock_for as plugin_lock
 from ._plugin_loader import TITLE_LIMIT
 from ._cell_fetch import (
     DETAIL_LIMIT,
@@ -160,6 +163,7 @@ def _spec_from_tile(plugin_id: str, tile: dict[str, Any]) -> dict[str, Any]:
     max_blocks = tile.get("max_blocks")
     spec_out = {
         "id": tile["id"],
+        "owner": plugin_id,
         "zone": tile["zone"],
         "order": tile["order"],
         "title": tr_at(tile["title"], owner=plugin_id),
@@ -380,7 +384,11 @@ def _fetch_group(specs: list[dict]) -> dict[str, Outcome]:
         try:
             if not callable(fetch):
                 raise TypeError(f"取数组 {batch[0]['group']} 没有可调用的 fetch 声明")
-            raw = fetch(batch)
+            owner = next((str(spec.get("owner") or "") for spec in batch if spec.get("owner")), "")
+            # One plugin's status probe and wall fetch share state (token-ledger's scanner cache,
+            # for example): serialize them so the second call reuses the first one's work.
+            with (plugin_lock(owner) if owner else nullcontext()):
+                raw = fetch(batch)
         except Exception as exc:
             LOG.warning("[dashboard] 取数组 %s 整组失败：%s", batch[0]["group"], exc)
             continue
@@ -395,11 +403,12 @@ def _fetch_group(specs: list[dict]) -> dict[str, Outcome]:
 class _GroupState:
     """In-process cache for one data-source group: per-source TTL + single-flight + serve-stale-on-error."""
 
-    __slots__ = ("lock", "ttl", "outcomes", "errors", "fail", "last_success",
+    __slots__ = ("lock", "apply_lock", "ttl", "outcomes", "errors", "fail", "last_success",
                  "last_attempt", "first_seen", "next_refresh", "last_forced")
 
     def __init__(self, ttl: float) -> None:
         self.lock = threading.Lock()
+        self.apply_lock = threading.Lock()
         self.ttl = ttl
         self.outcomes: dict[str, Outcome] = {}   # last **successful** result per cell
         self.errors: dict[str, dict] = {}         # most recent failure text per cell
@@ -417,6 +426,11 @@ PENDING_REFRESH_GAP = 10.0
 
 
 _GROUPS: dict[str, _GroupState] = {}
+#: Independent data-source groups refresh side by side (one slow endpoint must not hold the wall).
+_GROUP_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ihub-dashboard")
+#: Background TTL refreshes are deliberately capped: startup must stay responsive even if several
+#: plugins are slow; the wall is already showing the persisted snapshot while these catch up.
+_REFRESH_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ihub-refresh")
 
 
 def _state_for(group: str, ttl: float) -> _GroupState:
@@ -431,29 +445,31 @@ def _refresh(state: _GroupState, specs: list[dict]) -> None:
     """Actually hit the source once. Exceptions are degraded to "source unreachable" and never turn the
     endpoint into a non-200."""
     now = time.time()
-    for spec in specs:
-        state.first_seen.setdefault(spec["id"], now)
+    with state.apply_lock:
+        for spec in specs:
+            state.first_seen.setdefault(spec["id"], now)
 
     outcomes = _fetch_group(specs)
 
     now = time.time()
-    for spec in specs:
-        cid = spec["id"]
-        state.last_attempt[cid] = now
-        outcome = outcomes.get(cid) or _err(
-            tr("dashboard.err.fetch_failed_cell"), tr("dashboard.err.default_hint"),
-        )
-        if outcome.ok:
-            state.outcomes[cid] = outcome
-            state.errors.pop(cid, None)
-            state.fail[cid] = 0
-            # a sync cell's updated_at is "last successful sync", not "just read it"
-            state.last_success[cid] = outcome.updated_at if outcome.updated_at else now
-        else:
-            state.fail[cid] = state.fail.get(cid, 0) + 1
-            state.errors[cid] = outcome.error or {"message": tr("dashboard.err.fetch_failed"),
-                                                   "hint": tr("dashboard.err.short_hint")}
-    state.next_refresh = time.time() + state.ttl
+    with state.apply_lock:
+        for spec in specs:
+            cid = spec["id"]
+            state.last_attempt[cid] = now
+            outcome = outcomes.get(cid) or _err(
+                tr("dashboard.err.fetch_failed_cell"), tr("dashboard.err.default_hint"),
+            )
+            if outcome.ok:
+                state.outcomes[cid] = outcome
+                state.errors.pop(cid, None)
+                state.fail[cid] = 0
+                # a sync cell's updated_at is "last successful sync", not "just read it"
+                state.last_success[cid] = outcome.updated_at if outcome.updated_at else now
+            else:
+                state.fail[cid] = state.fail.get(cid, 0) + 1
+                state.errors[cid] = outcome.error or {"message": tr("dashboard.err.fetch_failed"),
+                                                       "hint": tr("dashboard.err.short_hint")}
+        state.next_refresh = time.time() + state.ttl
 
 
 def _pending_due(state: _GroupState, specs: list[dict], now: float) -> bool:
@@ -467,26 +483,123 @@ def _pending_due(state: _GroupState, specs: list[dict], now: float) -> bool:
     return any(spec["id"] not in state.last_attempt for spec in specs)
 
 
+def _refresh_in_background(state: _GroupState, specs: list[dict], group: str) -> None:
+    try:
+        _refresh(state, specs)
+    except Exception:  # noqa: BLE001 — background refresh must still release the group lock
+        LOG.exception("[dashboard] 分组 %s 后台刷新失败", group)
+    finally:
+        state.lock.release()
+
+
+def _hydrate_from_snapshot(state: _GroupState, specs: list[dict]) -> bool:
+    """Seed a cold group from the newest persisted snapshot so the first wall paints immediately.
+
+    Only a streaming peek at the newest snapshot line is read (fast even with a tens-of-MB file).
+    `state.next_refresh` stays 0 so `_ensure` immediately queues a real background refresh.
+    """
+    if state.last_attempt:
+        return False
+    try:
+        records = _recent_snapshots(1)
+    except Exception:  # noqa: BLE001 — a broken snapshot must never break the wall
+        return False
+    if not records:
+        return False
+    record = records[0]
+    raw_cells = record.get("cells") if isinstance(record, dict) else None
+    if not isinstance(raw_cells, list):
+        return False
+    by_id = {
+        cell["id"]: cell
+        for cell in raw_cells
+        if isinstance(cell, dict) and isinstance(cell.get("id"), str)
+    }
+    captured = _parse_epoch(record.get("captured_at")) or time.time()
+    hydrated = False
+    for spec in specs:
+        cid = spec["id"]
+        cell = by_id.get(cid)
+        if not isinstance(cell, dict):
+            continue
+        updated = _parse_epoch(cell.get("updated_at")) or captured
+        status = cell.get("status") if cell.get("status") in _STATUSES else "warn"
+        error = cell.get("source_error")
+        if isinstance(error, dict) and error.get("message"):
+            state.fail[cid] = 2 if status == "alert" else 1
+            state.errors[cid] = {
+                "message": str(error.get("message")),
+                "hint": str(error.get("hint") or ""),
+            }
+            state.last_success[cid] = updated
+        else:
+            detail = [d for d in (cell.get("detail") or []) if isinstance(d, dict)]
+            blocks: list[dict] = []
+            for item in (cell.get("blocks") or [])[:8]:
+                if not isinstance(item, dict):
+                    continue
+                block: dict[str, Any] = {
+                    "label": str(item.get("label") or "")[:16],
+                    "value": str(item.get("value") or "")[:16],
+                }
+                if item.get("tone") in _STATUSES:
+                    block["tone"] = item["tone"]
+                if item.get("valueOnly"):
+                    block["valueOnly"] = True
+                blocks.append(block)
+            embed = _embed_of(cell.get("embed")) if isinstance(cell.get("embed"), dict) else None
+            state.outcomes[cid] = Outcome(
+                True,
+                status=status,
+                summary=str(cell.get("summary") or ""),
+                detail=detail,
+                updated_at=updated,
+                blocks=blocks,
+                icon=str(cell.get("icon") or "") or None,
+                variant="icon" if cell.get("variant") == "icon" else "",
+                abbr=str(cell.get("abbr") or "")[:4],
+                embed=embed,
+            )
+            state.errors.pop(cid, None)
+            state.fail[cid] = 0
+            state.last_success[cid] = updated
+        state.last_attempt[cid] = captured
+        state.first_seen[cid] = updated or captured
+        hydrated = True
+    if hydrated:
+        state.next_refresh = 0.0
+    return hydrated
+
+
 def _ensure(state: _GroupState, specs: list[dict]) -> None:
     """Refresh when the TTL expires; otherwise only for a cell nobody has fetched yet.
 
     At most one refresh per source at a time — later requests use the old cache — and a group that has
     never fetched blocks (otherwise the very first screen is empty).
 
+    **An expired group with cached data serves stale-while-revalidate**: the request returns the old
+    cells immediately and the refresh runs in the background. That keeps a slow plugin probe (or an
+    endpoint timing out) out of every later poll.
+
     **A cell nobody has fetched yet jumps the queue.** A producer grows cells while the app runs — a
     feed added in the RSS panel, a JSON card added in its panel, a service added to `services.yaml` —
     and that cell has no attempt behind it. Waiting for its group's TTL (15 min for RSS) painted "no
     data for … yet" on a card whose data was one request away (measured 2026-12-09: a feed added at
-    10:35:12 was still empty minutes later, because the rss group had refreshed at 10:35:01).
+    10:35:12 was still empty minutes later, because the rss group had refreshed at 10:35:01). New
+    cells still block this one request so the card they just added lands with data immediately.
     """
     now = time.time()
-    for spec in specs:
-        state.first_seen.setdefault(spec["id"], now)
+    with state.apply_lock:
+        for spec in specs:
+            state.first_seen.setdefault(spec["id"], now)
+        if not state.last_attempt:
+            _hydrate_from_snapshot(state, specs)
     if now < state.next_refresh and not _pending_due(state, specs, now):
         return
-    blocking = not state.last_attempt
-    if not state.lock.acquire(blocking=blocking):
+    has_data = bool(state.last_attempt)
+    if not state.lock.acquire(blocking=not has_data):
         return  # someone else is refreshing: don't queue, don't hit the source twice, use the old cache
+    background = False
     try:
         now = time.time()
         due = now >= state.next_refresh
@@ -495,9 +608,15 @@ def _ensure(state: _GroupState, specs: list[dict]) -> None:
             return
         if forced:
             state.last_forced = now
+        if due and has_data:
+            group = specs[0].get("group", "group") if specs else "group"
+            _REFRESH_POOL.submit(_refresh_in_background, state, specs, group)
+            background = True
+            return
         _refresh(state, specs)
     finally:
-        state.lock.release()
+        if not background:
+            state.lock.release()
 
 
 # ---------------------------------------------------------- cell assembly
@@ -628,6 +747,11 @@ def _any_source_data() -> bool:
 
 
 def build_cells(generated_at: datetime | None = None) -> dict[str, Any]:
+    with _tool_status.dashboard_scope():
+        return _build_cells(generated_at)
+
+
+def _build_cells(generated_at: datetime | None = None) -> dict[str, Any]:
     """Compute the whole wall at this moment: ``{generated_at, next_refresh_in, cells}`` (phase F6).
 
     ① producers come from the registry (``resolve_specs`` = each plugin's ``presentation.tiles`` ⊕
@@ -643,9 +767,29 @@ def build_cells(generated_at: datetime | None = None) -> dict[str, Any]:
     for spec in specs:
         groups.setdefault(spec["group"], []).append(spec)
 
-    for group, group_specs in groups.items():
-        state = _state_for(group, group_specs[0]["refresh"])
-        _ensure(state, group_specs)
+    pending = [
+        (_state_for(group, group_specs[0]["refresh"]), group_specs)
+        for group, group_specs in groups.items()
+    ]
+    # Groups backed by different fetchers run in parallel; groups sharing one fetcher stay sequential
+    # (a plugin fetcher is not required to be safe against two simultaneous calls).
+    batches: dict[int, list[tuple[_GroupState, list[dict]]]] = {}
+    for state, group_specs in pending:
+        fetch_ids = {id(spec["fetch"]) for spec in group_specs}
+        key = next(iter(fetch_ids)) if len(fetch_ids) == 1 else -id(state)
+        batches.setdefault(key, []).append((state, group_specs))
+    todo = list(batches.values())
+    if len(todo) > 1:
+        futures = [
+            _GROUP_POOL.submit(lambda items=items: [_ensure(state, specs) for state, specs in items])
+            for items in todo
+        ]
+        for future in futures:
+            future.result()
+    else:
+        for items in todo:
+            for state, group_specs in items:
+                _ensure(state, group_specs)
 
     # Freeze the "computation time" only after all refreshes finished, otherwise a slow source would push
     # updated_at past generated_at
@@ -654,13 +798,16 @@ def build_cells(generated_at: datetime | None = None) -> dict[str, Any]:
     cells: list[dict] = []
     for spec in specs:
         state = _GROUPS[spec["group"]]
-        cells.append(_build_cell(spec, state, now))
+        with state.apply_lock:
+            cells.append(_build_cell(spec, state, now))
     cells.sort(key=_sort_key)
 
     return {
         "generated_at": now,
         "next_refresh_in": _next_refresh_in(),
         "cells": cells,
+        # Internal (not part of the HTTP envelope): snapshot writes wait until live data is back.
+        "pending_refresh": any(state.lock.locked() for state in _GROUPS.values()),
     }
 
 
@@ -668,7 +815,7 @@ def build_cells(generated_at: datetime | None = None) -> dict[str, Any]:
 
 
 _SNAP_LOCK = threading.Lock()
-_snap_state: dict[str, Any] = {"last_epoch": None}
+_snap_state: dict[str, Any] = {"last_epoch": None, "writing": False}
 
 
 def _parse_epoch(value: Any) -> float | None:
@@ -680,32 +827,57 @@ def _parse_epoch(value: Any) -> float | None:
         return None
 
 
+def _peek_latest_snapshot() -> dict | None:
+    """Newest snapshot only: stream until the first valid record instead of parsing the whole file.
+
+    The file keeps the newest snapshot first and can grow to tens of MB; the first request after a
+    backend start only needs its timestamp to decide whether a new snapshot is due.
+    """
+    path = snapshot_file()
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(record, dict) and isinstance(record.get("id"), str):
+                    return record
+    except OSError:
+        return None
+    return None
+
+
 def _read_snapshots() -> tuple[list[dict], int]:
     """One snapshot per line. Bad lines are **skipped and counted** so one rotten line cannot ruin the whole
-    list (contract §8)."""
+    list (contract §8). Streamed line by line: the file can be tens of MB, and reading it all into a
+    single string doubled the peak memory for every write."""
     path = snapshot_file()
     items: list[dict] = []
     bad = 0
     if not path.is_file():
         return items, bad
     try:
-        raw = path.read_text(encoding="utf-8")
+        with path.open("r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except Exception:
+                    bad += 1
+                    continue
+                if isinstance(record, dict) and isinstance(record.get("id"), str):
+                    items.append(record)
+                else:
+                    bad += 1
     except OSError as exc:
         LOG.warning("[dashboard] 快照文件读不了：%s", exc)
         return items, 1
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except Exception:
-            bad += 1
-            continue
-        if isinstance(record, dict) and isinstance(record.get("id"), str):
-            items.append(record)
-        else:
-            bad += 1
     if bad:
         LOG.warning("[dashboard] 跳过 %d 行坏快照（%s）", bad, path)
     items.sort(key=lambda r: r["id"], reverse=True)
@@ -725,41 +897,26 @@ def _prune(items: list[dict]) -> list[dict]:
 def _write_snapshots(items: list[dict]) -> None:
     path = snapshot_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = "\n".join(json.dumps(r, ensure_ascii=False) for r in items) + ("\n" if items else "")
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(body, encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as handle:
+            for record in items:
+                handle.write(json.dumps(record, ensure_ascii=False))
+                handle.write("\n")
         os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
 
 
-def maybe_write_snapshot(cells: list[dict], generated_at: datetime) -> None:
-    """One snapshot per 300 s by default; nothing is written while the server has no data yet (contract §8)."""
-    enabled = [c for c in cells if c.get("enabled")]
-    if not enabled or not _any_source_data():
-        return
-    interval = snapshot_interval()
-    with _SNAP_LOCK:
-        now = time.time()
-        items: list[dict] | None = None
-        last = _snap_state["last_epoch"]
-        if last is None:
-            items, _bad = _read_snapshots()
-            if items:
-                last = _parse_epoch(items[0].get("captured_at"))
-                _snap_state["last_epoch"] = last
-        if last is not None and now - last < interval:
-            return
-        if items is None:
-            items, _bad = _read_snapshots()
-
+def _write_snapshot_worker(enabled: list[dict], generated_at: datetime) -> None:
+    try:
+        items, _bad = _read_snapshots()
         snapshot_id = "sn_" + generated_at.strftime("%Y%m%dT%H%M%S")
         if items and items[0].get("id") == snapshot_id:
-            _snap_state["last_epoch"] = now
+            with _SNAP_LOCK:
+                _snap_state["last_epoch"] = time.time()
             return
-
         totals = {"ok": 0, "warn": 0, "alert": 0}
         for cell in enabled:
             totals[cell["status"]] = totals.get(cell["status"], 0) + 1
@@ -772,11 +929,51 @@ def maybe_write_snapshot(cells: list[dict], generated_at: datetime) -> None:
             "cells": enabled,
         }
         items.insert(0, record)
-        try:
-            _write_snapshots(_prune(items))
-            _snap_state["last_epoch"] = now
-        except OSError as exc:
-            LOG.warning("[dashboard] 快照写不进去（%s）", exc)
+        _write_snapshots(_prune(items))
+        with _SNAP_LOCK:
+            _snap_state["last_epoch"] = time.time()
+    except OSError as exc:
+        LOG.warning("[dashboard] 快照写不进去（%s）", exc)
+    except Exception as exc:  # noqa: BLE001 — background worker must not leave `writing` stuck
+        LOG.warning("[dashboard] 快照写入异常（%s）", exc)
+    finally:
+        with _SNAP_LOCK:
+            _snap_state["writing"] = False
+
+
+def maybe_write_snapshot(cells: list[dict], generated_at: datetime, *, skip: bool = False) -> None:
+    """One snapshot per 300 s by default; nothing is written while the server has no data yet (contract §8).
+
+    The due check is cheap (in-memory timestamp, or the first line of the file after a cold start) and
+    the full read/prune/rewrite runs on a daemon thread: snapshot I/O — a file that can reach tens of
+    MB — must never sit in front of the wall's response. `skip` avoids recording cells that were
+    hydrated from an old snapshot while their background refresh is still in flight.
+    """
+    if skip:
+        return
+    enabled = [c for c in cells if c.get("enabled")]
+    if not enabled or not _any_source_data():
+        return
+    interval = snapshot_interval()
+    with _SNAP_LOCK:
+        if _snap_state["writing"]:
+            return
+        now = time.time()
+        last = _snap_state["last_epoch"]
+        if last is None:
+            latest = _peek_latest_snapshot()
+            if latest is not None:
+                last = _parse_epoch(latest.get("captured_at"))
+                _snap_state["last_epoch"] = last
+        if last is not None and now - last < interval:
+            return
+        _snap_state["writing"] = True
+    threading.Thread(
+        target=_write_snapshot_worker,
+        args=(enabled, generated_at),
+        name="ihub-snapshot",
+        daemon=True,
+    ).start()
 
 
 #: The one number a cell leads with: `blocks[0].value` like `15.9G` / `17.6K/s` / `100%` / `760`.

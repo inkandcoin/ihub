@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field
 
 from ihub.i18n import tr, tr_at
 
-from . import ToolError, on_registry_change
+from . import ToolError, _tool_status, on_registry_change
 from .params import normalize_params
 
 LOG = logging.getLogger("ihub.commands")
@@ -108,15 +108,6 @@ def _discover() -> dict[str, dict]:
     return _faces
 
 
-def _resolve(value: Any) -> Any:
-    """Adapter ``ready`` / ``status`` hooks may be values or callables."""
-    try:
-        return value() if callable(value) else value
-    except Exception as exc:  # noqa: BLE001 — a broken status hook must not break the catalog
-        LOG.warning("[commands] ready/status 求值失败：%s", exc)
-        return None
-
-
 def _public_params(params: list[dict] | None, owner: str = "") -> list[dict]:
     """The declaration fields the launcher needs, JSON-safe (plus the resolved ``required``)."""
     out: list[dict] = []
@@ -139,14 +130,17 @@ def catalog() -> list[dict]:
     commands: list[dict] = []
     for command, face in _discover().items():
         tool = str(face.get("tool") or "")
+        # Same cached/background probe cache as /api/tools: the catalog must not block startup on a
+        # plugin's expensive status hook.
+        probe = _tool_status.status_for(tool or command, face.get("ready"), face.get("status"))
         commands.append({
             "command": command,
             "tool": tool,
             "icon": str(face.get("icon") or ""),
             "name": tr_at(str(face.get("tool_name") or ""), owner=tool or None),
             "help": tr_at(str(face.get("help") or ""), owner=tool or None),
-            "ready": bool(_resolve(face.get("ready"))),
-            "status": tr_at(str(_resolve(face.get("status")) or ""), owner=tool or None),
+            "ready": bool(probe.get("ready")),
+            "status": tr_at(str(probe.get("status") or ""), owner=tool or None),
             # The plugin's own screen (same value /api/tools reports); used by "open the tool".
             "panel": f"/api/plugins/{tool}/panel" if face.get("panel") else "",
             # A declaration may refuse launcher execution (interactive / terminal-only commands).

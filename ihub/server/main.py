@@ -31,6 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .adapters import ToolError, discover_adapters, discover_routes, on_registry_change
 from .adapters import _panel_scope as panel_scope
+from .adapters import _tool_status
 from .adapters.params import apply_route_params
 from ihub.i18n import tr_at
 
@@ -366,6 +367,9 @@ async def _tool_error(_request, exc: ToolError):
 
 _registered_adapters: list[dict] = []
 
+def _invalidate_tool_status_cache() -> None:
+    _tool_status.invalidate()
+
 # Marks the endpoint functions a route was registered from. Adapter routes are **rebuilt** while the
 # server runs (a plugin can be installed / removed / disabled from the settings page), so they have to
 # be findable in `app.router.routes`; capability ROUTES and the hand-written API never carry the mark and
@@ -453,6 +457,7 @@ def _register_adapters() -> None:
     # Same pass, same truth: what each plugin's panel may call (adapters/_panel_scope.py)
     panel_scope.refresh(metas)
     _registered_adapters[:] = metas
+    _invalidate_tool_status_cache()
     app.openapi_schema = None  # /api/docs must describe the routes that exist now
 
 
@@ -611,13 +616,19 @@ def _panel_target(plugin_id: str, entry: str) -> Path | None:
 @app.get("/api/tools")
 def tools(request: Request) -> dict:
     """The tool list behind the sidebar / launcher (`_registered_adapters` is rebuilt live, so a
-    plugin installed or removed while the server runs appears / disappears without a restart)."""
+    plugin installed or removed while the server runs appears / disappears without a restart).
+
+    Status probes run in parallel, cached for `_TOOLS_STATUS_TTL`; after the TTL the cached value is
+    returned immediately and refreshed in the background. Translations and panel URLs are built on
+    each request, so switching language or host never serves a stale response body.
+    """
+    metas = list(_registered_adapters)  # copy: a rebuild may replace the list from the event loop
     tool_list = []
-    for meta in list(_registered_adapters):  # copy: a rebuild may replace the list from the event loop
-        ready_fn = meta.get("ready")
-        status_fn = meta.get("status")
-        ready = ready_fn() if callable(ready_fn) else bool(ready_fn)
-        status_val = status_fn() if callable(status_fn) else str(status_fn)
+    for meta in metas:
+        owner = str(meta.get("id") or "")
+        probe = _tool_status.status_for(owner, meta.get("ready"), meta.get("status"))
+        ready = probe.get("ready")
+        status_val = probe.get("status")
         cli = (meta.get("faces") or {}).get("cli") or {}
         tool_list.append({
             "id": meta["id"],

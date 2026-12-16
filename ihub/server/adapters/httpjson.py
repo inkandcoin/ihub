@@ -16,6 +16,7 @@ title is user data, so it is never translated — every message around it is.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import Request
 
@@ -101,18 +102,26 @@ def _tiles() -> list[dict]:
 # ---------------------------------------------------------------- cells
 
 
+#: One bounded pool for the JSON cards' HTTP fetch (same idea as `_cards._CARD_POOL`): a wall with
+#: a dozen endpoints waits for the slowest one, not their sum.
+_HTTPJSON_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ihub-httpjson")
+
+
 def _fetch_tiles(specs: list[dict]) -> dict:
     """`{cell_id: outcome}` for the whole batch; one broken card is that card's problem."""
     by_id = {card["id"]: card for card in W.load()["cards"]}
     out: dict[str, dict] = {}
+    jobs: list[tuple[dict, dict, object]] = []
     for spec in specs:
         card_id = str((spec.get("params") or {}).get("card") or "")
         card = by_id.get(card_id)
         if card is None:
             out[spec["id"]] = err(tr("httpjson.err.card_gone", id=card_id), tr("httpjson.err.card_gone_hint"))
             continue
+        jobs.append((spec, card, _HTTPJSON_POOL.submit(W.render_card, card)))
+    for spec, card, future in jobs:
         try:
-            rendered = W.render_card(card)
+            rendered = future.result()
         except W.CardError as exc:
             out[spec["id"]] = err(*_explain(exc))
             continue

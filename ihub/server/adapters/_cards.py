@@ -46,6 +46,7 @@ from __future__ import annotations
 import logging
 import re
 import warnings as _warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -90,9 +91,10 @@ DESC_LIMIT = 120
 GROUP_LIMIT = 24
 DEFAULT_REFRESH = {"services": 300, "links": 3600}
 SEVERITY = {"ok": 0, "warn": 1, "alert": 2}
-#: The label→value rows a widget read produced, keyed by the widget dict's identity (a fetch helper
-#: detail: ``_widget_read`` already returns four things and a fifth would make call sites unreadable).
-_WIDGET_BLOCKS: dict[int, list[dict]] = {}
+#: One bounded pool for all card HTTP/TCP work: cards refresh in parallel instead of one after another
+#: (a wall with ~30 services used to wait 30 × timeout when a few hosts were down). Reusing the pool
+#: keeps worker threads — and their thread-local requests sessions — alive across refreshes.
+_CARD_POOL = ThreadPoolExecutor(max_workers=24, thread_name_prefix="ihub-cards")
 LEVELS = {"good": "ok", "ok": "ok", "warn": "warn", "warning": "warn", "danger": "alert",
           "alert": "alert", "bad": "alert"}
 NUMERIC_OPS = ("gt", "gte", "lt", "lte", "eq", "ne", "between", "outside")
@@ -974,8 +976,8 @@ def _probe_line(target: str, timeout: float) -> tuple[str, str]:
     return "alert", tr("entries.probe.alert", code=code, ms=ms)
 
 
-def _widget_read(widget: dict[str, Any], env: dict[str, str]) -> tuple[str, str, list[str], str | None]:
-    """``(status, metrics text, rule lines, error)`` for one widget block."""
+def _widget_read(widget: dict[str, Any], env: dict[str, str]) -> tuple[str, str, list[str], str | None, list[dict]]:
+    """``(status, metrics text, rule lines, error, blocks)`` for one widget block."""
     headers = {k: expand(v, env) for k, v in widget["headers"].items()}
     auth = widget["auth"]
     # `verify=False` makes urllib3 warn on **every** refresh; the preset already says why it is off, so
@@ -1007,13 +1009,13 @@ def _widget_read(widget: dict[str, Any], env: dict[str, str]) -> tuple[str, str,
             )
     except Exception as exc:  # noqa: BLE001 — one endpoint's failure is one card's problem
         LOG.warning("[cards] %s 取数失败：%s", widget["type"], exc)
-        return "alert", "", [], tr("entries.err.request", error=type(exc).__name__)
+        return "alert", "", [], tr("entries.err.request", error=type(exc).__name__), []
     if resp.status_code >= 400:
-        return "alert", "", [], tr("entries.err.http", code=resp.status_code)
+        return "alert", "", [], tr("entries.err.http", code=resp.status_code), []
     try:
         data = resp.json()
     except ValueError:
-        return "warn", "", [], tr("entries.err.not_json")
+        return "warn", "", [], tr("entries.err.not_json"), []
     transform = TRANSFORMS.get(str(widget.get("transform") or ""))
     if transform is not None and isinstance(data, dict):
         # 只读、纯函数：算出来的字段并进 `agg`，响应体本身不动（mappings 可能同时读原始字段）
@@ -1021,7 +1023,7 @@ def _widget_read(widget: dict[str, Any], env: dict[str, str]) -> tuple[str, str,
             data = {**data, "agg": transform(data, widget)}
         except Exception as exc:  # noqa: BLE001 — 算不出来就是这张卡读不出来，不是服务崩了
             LOG.warning("[cards] %s 汇总失败：%s", widget["type"], exc)
-            return "warn", "", [], tr("entries.err.no_fields", id=str(widget.get("type")))
+            return "warn", "", [], tr("entries.err.no_fields", id=str(widget.get("type"))), []
     parts: list[tuple[str, str]] = []
     blocks: list[dict] = []
     status, hits, tones = _apply_rules(widget["rules"], data)
@@ -1040,25 +1042,21 @@ def _widget_read(widget: dict[str, Any], env: dict[str, str]) -> tuple[str, str,
                     block.update({"tone": tone["tone"], "valueOnly": bool(tone.get("value_only"))})
                     break
             blocks.append(block)
-    _WIDGET_BLOCKS[id(widget)] = blocks
-    return status, " · ".join(f"{label} {text}" for label, text in parts), hits, None
+    return (status, " · ".join(f"{label} {text}" for label, text in parts),
+            hits, None, blocks)
 
 
-def _one(kind: Kind, spec: dict, env: dict[str, str]) -> dict:
-    card_id = (spec.get("params") or {}).get("card_id")
-    card = entry(kind, card_id) if isinstance(card_id, str) else None
-    if card is None:
-        return err(tr("entries.err.missing"), tr("entries.err.missing_hint"))
-
+def _assemble_card(card: dict[str, Any], widget_results: list[tuple[str, str, list[str], str | None, list[dict]]],
+                   probe: tuple[str, str] | None) -> dict:
+    """Fold one card's already-fetched widget/probe results into the cell fetch contract."""
     status = "ok"
     detail: list[str] = []
     problem: str | None = None
 
     blocks: list[dict] = []
     metrics = ""
-    for widget in card.get("widgets") or []:
-        w_status, w_metrics, hits, w_problem = _widget_read(widget, env)
-        blocks.extend(_WIDGET_BLOCKS.pop(id(widget), []))
+    for w_status, w_metrics, hits, w_problem, w_blocks in widget_results:
+        blocks.extend(w_blocks)
         if SEVERITY[w_status] > SEVERITY[status]:
             status = w_status
         metrics = f"{metrics} · {w_metrics}" if metrics and w_metrics else (metrics or w_metrics)
@@ -1072,15 +1070,9 @@ def _one(kind: Kind, spec: dict, env: dict[str, str]) -> dict:
     # Probe: the status dot is the card's whole report (homepage's `statusStyle: dot`). Only an entry
     # that explicitly asks for `statusStyle: basic` gets the latency line.
     lines: list[str] = []
-    monitor = card["monitor"]
     probe_text = ""
-    if monitor:
-        p_status, probe_text = _probe_line(monitor, 6.0)
-        if SEVERITY[p_status] > SEVERITY[status]:
-            status = p_status
-    elif card["ping"] and not (card.get("widgets") or []):
-        # a widget already proves reachability, so a card with both is not probed twice
-        p_status, probe_text = _tcp_line(card["ping"])
+    if probe is not None:
+        p_status, probe_text = probe
         if SEVERITY[p_status] > SEVERITY[status]:
             status = p_status
     if card["status_style"] in ("basic", "ms") and probe_text:
@@ -1112,15 +1104,41 @@ def _one(kind: Kind, spec: dict, env: dict[str, str]) -> dict:
 
 
 def fetch_cards(specs: list[dict]) -> dict:
-    """Batch fetch for one group (the host calls this once per group per TTL)."""
+    """Batch fetch for one group (the host calls this once per group per TTL).
+
+    Every card's independent I/O (each widget + its probe) is submitted to the shared pool first and
+    only then collected, so a refresh costs the slowest request instead of the sum of all cards.
+    """
     if not specs:
         return {}
     kind = KINDS.get(specs[0].get("group") or "", SERVICES)
     env = read_env(base_dir())
+    cards_by_id = {card["id"]: card for card in flat_entries(load(kind))}
     out: dict[str, dict] = {}
+    jobs: list[tuple[dict, dict, list, object | None]] = []
     for spec in specs:
+        card_id = (spec.get("params") or {}).get("card_id")
+        card = cards_by_id.get(card_id) if isinstance(card_id, str) else None
+        if card is None:
+            out[spec["id"]] = err(tr("entries.err.missing"), tr("entries.err.missing_hint"))
+            continue
+        widget_futures = [
+            _CARD_POOL.submit(_widget_read, widget, env)
+            for widget in card.get("widgets") or []
+        ]
+        probe_future = None
+        if card["monitor"]:
+            probe_future = _CARD_POOL.submit(_probe_line, card["monitor"], 6.0)
+        elif card["ping"] and not (card.get("widgets") or []):
+            # a widget already proves reachability, so a card with both is not probed twice
+            probe_future = _CARD_POOL.submit(_tcp_line, card["ping"])
+        jobs.append((spec, card, widget_futures, probe_future))
+
+    for spec, card, widget_futures, probe_future in jobs:
         try:
-            out[spec["id"]] = _one(kind, spec, env)
+            widget_results = [future.result() for future in widget_futures]
+            probe = probe_future.result() if probe_future is not None else None
+            out[spec["id"]] = _assemble_card(card, widget_results, probe)
         except Exception:  # noqa: BLE001 — never let one card take the batch down
             LOG.exception("[cards] %s 出了未预期的异常", spec.get("id"))
             out[spec["id"]] = err(tr("entries.err.internal"), tr("entries.err.internal_hint"))

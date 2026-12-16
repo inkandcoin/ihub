@@ -406,6 +406,22 @@ const RETRY_BACKOFF_MS = [400, 1200]
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * One in-flight `backend_ensure` shared by every failing request. A cold start fires several
+ * requests at once (tools, wall config, cells, settings); without this each one would call into
+ * the shell and queue behind the same launch lock.
+ */
+let revivePromise: Promise<unknown> | null = null
+function reviveBackend(): Promise<unknown> {
+  if (revivePromise) return revivePromise
+  const pending = tauriBridge.backendEnsure().catch(() => null)
+  revivePromise = pending
+  void pending.then(() => {
+    if (revivePromise === pending) revivePromise = null
+  })
+  return pending
+}
+
 export type RequestOptions = {
   /** per-request cap (ms) */
   timeoutMs?: number
@@ -455,7 +471,7 @@ async function request<T>(
       if (transient && !revived && options.revive !== false && isTauri()) {
         revived = true
         console.warn('backend request failed; asking the desktop shell to restart it:', err.message)
-        await tauriBridge.backendEnsure().catch(() => null)
+        await reviveBackend()
         continue
       }
       if (transient && attempt < retries) {

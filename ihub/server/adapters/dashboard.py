@@ -164,7 +164,7 @@ def _cells_route(
         filtered.append(cell)
 
     page = filtered[offset_value: offset_value + limit_value]
-    maybe_write_snapshot(cells, payload["generated_at"])
+    maybe_write_snapshot(cells, payload["generated_at"], skip=bool(payload.get("pending_refresh")))
     return {
         "ok": True,
         "generated_at": payload["generated_at"].isoformat(timespec="seconds"),

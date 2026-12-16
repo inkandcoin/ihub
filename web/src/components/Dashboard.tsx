@@ -359,7 +359,7 @@ function CardTrend({ values, unit }: { values: number[]; unit: string }) {
   )
 }
 
-function CellCard({ cell, now, span, box, editMode, onNatural, measureToken, series }: {
+function CellCard({ cell, now, span, box, editMode, onNatural, measureToken, series, onMutate }: {
   cell: Cell
   now: number
   span: CardSpan
@@ -373,6 +373,8 @@ function CellCard({ cell, now, span, box, editMode, onNatural, measureToken, ser
   measureToken?: number
   /** The cell's numbers over the last snapshots (`/api/dashboard/history`); absent = no trend */
   series?: CellSeries
+  /** Called when an interactive embedded card mutates its backing plugin state */
+  onMutate?: () => void
 }) {
   const { t } = useI18n()
   const st = STATUS_STYLE[cell.status] ?? STATUS_STYLE.warn
@@ -473,7 +475,7 @@ function CellCard({ cell, now, span, box, editMode, onNatural, measureToken, ser
       {/* Service card (homepage's layout): the metrics as label/value blocks, no summary paragraph —
           the description already sits under the title as the subtitle. */}
       {cell.embed ? (
-        <EmbedCard cell={cell} />
+        <EmbedCard cell={cell} editMode={editMode} onMutate={onMutate} />
       ) : compact ? (
         <>
           {visibleBlocks.length > 0 && (
@@ -1138,28 +1140,36 @@ export default function Dashboard({
 
   const dataRef = useRef<CellListResult | null>(null)
   const mounted = useRef(true)
+  const mutateTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const loadGen = useRef(0)
 
   const load = useCallback(async () => {
+    const gen = ++loadGen.current
+    const alive = () => mounted.current && gen === loadGen.current
     setRefreshing(true)
-    // Icon sources refresh in the same tick as the wall (a failed capsules read silently degrades to tool icons only)
-    try {
-      const res = await capsules.list()
-      if (mounted.current) setVaultCapsules(res.capsules.filter((c) => c.enabled !== false))
-    } catch {
-      if (mounted.current) setVaultCapsules([])
-    }
-    try {
-      const res = await api.linksList()
-      if (mounted.current) {
+    // Icon sources refresh in parallel with the wall: each applies as soon as it arrives, and a
+    // failed capsules read silently degrades to tool icons only. They must never delay the cells.
+    void capsules
+      .list()
+      .then((res) => {
+        if (alive()) setVaultCapsules(res.capsules.filter((c) => c.enabled !== false))
+      })
+      .catch(() => {
+        if (alive()) setVaultCapsules([])
+      })
+    void api
+      .linksList()
+      .then((res) => {
+        if (!alive()) return
         const list = res.groups.flatMap((g) => g.entries).filter((e) => e.enabled !== false && !!e.href)
         setBookmarks(list)
-      }
-    } catch {
-      if (mounted.current) setBookmarks([])
-    }
+      })
+      .catch(() => {
+        if (alive()) setBookmarks([])
+      })
     try {
       const res = await api.dashboardCells()
-      if (!mounted.current) return
+      if (!alive()) return
       dataRef.current = res
       setData(res)
       setError(null)
@@ -1168,24 +1178,36 @@ export default function Dashboard({
       api
         .dashboardHistory(48)
         .then((trends) => {
-          if (mounted.current) setHistory(trends.series)
+          if (alive()) setHistory(trends.series)
         })
         .catch(() => {
-          if (mounted.current) setHistory({})
+          if (alive()) setHistory({})
         })
     } catch (e) {
-      if (!mounted.current) return
+      if (!alive()) return
       // Dim only this block: keep the last successful data (show it if present), never a blank page
       setError({
         message: e instanceof Error ? e.message : String(e),
         hint: e instanceof ApiError ? e.hint : '',
       })
     } finally {
-      if (mounted.current) {
+      if (alive()) {
         setLoading(false)
         setRefreshing(false)
       }
     }
+  }, [])
+
+  const scheduleMutateRefresh = useCallback(() => {
+    if (mutateTimer.current) clearTimeout(mutateTimer.current)
+    mutateTimer.current = setTimeout(() => {
+      mutateTimer.current = null
+      void load()
+    }, 300)
+  }, [load])
+
+  useEffect(() => () => {
+    if (mutateTimer.current) clearTimeout(mutateTimer.current)
   }, [])
 
   // Polling: follow next_refresh_in from the envelope (default 60s, clamped to 15~300s), pause while the
@@ -1197,7 +1219,9 @@ export default function Dashboard({
 
     const nextDelayMs = () => {
       const secs = dataRef.current?.next_refresh_in
-      const wait = typeof secs === 'number' && secs > 0 ? Math.min(Math.max(secs, 15), 300) : 60
+      // 0 means a background refresh is already running (e.g. first paint from the persisted
+      // snapshot): schedule the short 15 s clamp, not the 60 s fallback.
+      const wait = typeof secs === 'number' && secs >= 0 ? Math.min(Math.max(secs, 15), 300) : 60
       return wait * 1000
     }
     const schedule = () => {
@@ -1828,6 +1852,7 @@ export default function Dashboard({
             onNatural={(px) => noteNatural(cell.id, px)}
             measureToken={measureToken}
             series={history[cell.id]}
+            onMutate={scheduleMutateRefresh}
           />
         )}
         {cell && preview && <Card id={cell.id} span={spanOf(cell)} loading />}

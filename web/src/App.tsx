@@ -463,14 +463,11 @@ export default function App() {
   }
 
   const refresh = useCallback(async () => {
-    try {
-      const res = await api.tools()
-      setTools(res.tools)
-      // Plugin declarations (which plugin produces which cells): only used for widget-library
-      // grouping. best-effort — if it cannot be read, group by id prefix instead; that must not
-      // fail the tool list too.
-      try {
-        const res = await pluginConfigs.list()
+    // Plugin declarations (which plugin produces which cells) are only used for widget-library
+    // grouping. Read them alongside `/api/tools`; a failure there must not fail the tool list.
+    void pluginConfigs
+      .list()
+      .then((res) => {
         const capEntries: PluginConfigTool[] = (res.capabilities ?? []).map((c) => ({
           id: c.id,
           name: c.name,
@@ -479,9 +476,13 @@ export default function App() {
           tiles: c.tiles,
         }))
         setPlugins([...res.plugins, ...capEntries])
-      } catch {
+      })
+      .catch(() => {
         /* widget-library grouping degrades; other views are unaffected */
-      }
+      })
+    try {
+      const res = await api.tools()
+      setTools(res.tools)
       setError('')
       setErrorHint('')
       return true
@@ -765,39 +766,34 @@ export default function App() {
       list.map((item) => `${item.id}:${item.name}:${item.status}:${item.ready ? 1 : 0}:${item.icon}`).join('|')
     const tick = async () => {
       if (document.hidden || cancelled) return
-      try {
-        const res = await api.tools()
-        if (cancelled) return
+      const [toolsRead, pluginsRead] = await Promise.allSettled([api.tools(), pluginConfigs.list()])
+      if (cancelled) return
+      if (toolsRead.status === 'fulfilled') {
         let changed = false
         setTools((prev) => {
-          if (toolsSignature(prev) === toolsSignature(res.tools)) return prev
+          if (toolsSignature(prev) === toolsSignature(toolsRead.value.tools)) return prev
           changed = true
-          return res.tools
+          return toolsRead.value.tools
         })
-        try {
-          const res = await pluginConfigs.list()
-          const next: PluginConfigTool[] = [
-            ...res.plugins,
-            ...(res.capabilities ?? []).map((c) => ({
-              id: c.id,
-              name: c.name,
-              icon: c.icon,
-              config: [],
-              tiles: c.tiles,
-            })),
-          ]
-          if (!cancelled) {
-            setPlugins((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
-          }
-        } catch {
-          /* widget-library grouping only */
-        }
         // Hand the wall its cue: new plugin cells are already in /api/dashboard/cells, the wall's own
         // poll just follows `next_refresh_in` (up to 60s) and would look broken in the meantime.
         if (changed) setRegistryNonce((n) => n + 1)
-      } catch {
-        /* backend restarting or offline: keep the list we have */
       }
+      if (pluginsRead.status === 'fulfilled') {
+        const res = pluginsRead.value
+        const next: PluginConfigTool[] = [
+          ...res.plugins,
+          ...(res.capabilities ?? []).map((c) => ({
+            id: c.id,
+            name: c.name,
+            icon: c.icon,
+            config: [],
+            tiles: c.tiles,
+          })),
+        ]
+        setPlugins((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+      }
+      /* rejected reads: backend restarting or offline — keep the list we have */
     }
     const handle = window.setInterval(() => void tick(), 15_000)
     const onVisible = () => {
@@ -1151,6 +1147,10 @@ export default function App() {
 
   const isDashboardEditing = !isTauri() && active === 'dashboard' && editMode
   const effectiveSidebarCollapsed = sidebarCollapsed && !isDashboardEditing
+  // Core React panels do not depend on `/api/tools` (only the sidebar and plugin iframes do). Mount
+  // them at once: `/api/tools` asks every plugin for its live status and can take seconds, and the
+  // wall must start fetching its cells in parallel instead of waiting behind that probe.
+  const corePanelActive = PANEL_TOOLS.includes(active)
 
   // Tool workbench mode (desktop by default: the wall's bento grid; the sidebar can be collapsed
   // for the full-screen wall)
@@ -1417,12 +1417,12 @@ export default function App() {
         )}
 
         {/* Tool page: the sidebar is tabs and only the current tool is mounted — changing pages is a
-            page change, not scrolling to another spot on one long page. Show a placeholder until the
-            tool list arrives (the desktop shell's cold start has not listened yet; don't make the
-            tool panel hit that race itself). The bento grid only exists on the wall page (Dashboard
-            lays it out). */}
+            page change, not scrolling to another spot on one long page. Plugin pages wait for the
+            tool list (it carries their panel URL); core panels mount immediately, so the wall's
+            cell request runs alongside `/api/tools` instead of after it. The bento grid only exists
+            on the wall page (Dashboard lays it out). */}
         <section className="tool-page" data-tool-page={active}>
-          {tools.length === 0 && !error ? (
+          {tools.length === 0 && !error && !corePanelActive ? (
             <CardState kind="loading">{t('app.connectingLong')}</CardState>
           ) : (
             <>
