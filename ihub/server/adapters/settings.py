@@ -124,6 +124,8 @@ TOP_DEFAULTS: dict[str, Any] = {
     "capsules_subdomains_overrides": {},
     # Additional `host:port` a capsule page may reach over plain http/ws (the CSP allowlist).
     "capsules_connect_hosts": list(DEFAULT_CONNECT_HOSTS),
+    # Whether the workbench sidebar is open when the app starts (runtime toggling does not change it).
+    "sidebar_open_on_start": True,
     # UI / error language: en | zh-CN.
     "ui_language": "en",
     # What the app calls itself: the sidebar mark, the page header and the browser tab all read it.
@@ -259,6 +261,7 @@ def known_keys() -> list[str]:
     keys.append("plugins_registry_url")
     keys.append("plugins_marketplace")
     keys.append("panel_isolation")
+    keys.append("sidebar_open_on_start")
     keys.append("ui_language")
     keys.append("app_name")
     # Open section: only the section name goes in. Plugin-internal keys (plugins.<id>.<key>) are **not**
@@ -283,6 +286,7 @@ def defaults() -> dict[str, Any]:
         "plugins_registry_url": DEFAULT_REGISTRY_URL,
         "plugins_marketplace": True,
         "panel_isolation": "subdomain",
+        "sidebar_open_on_start": True,
         "ui_language": "en",
         "app_name": "",
         # plugins is an open map: empty by default (key = plugin id, value = that plugin's own config object)
@@ -365,6 +369,8 @@ def read_value(settings: dict[str, Any], key: str) -> Any:
     if key == "panel_isolation":
         mode = str(settings.get("panel_isolation") or "subdomain")
         return mode if mode in PANEL_ISOLATION_MODES else "subdomain"
+    if key == "sidebar_open_on_start":
+        return bool(settings.get("sidebar_open_on_start", True))
     if key == "ui_language":
         return str(settings.get("ui_language") or "en")
     for prefix in ("hotkeys", "tray"):
@@ -540,6 +546,12 @@ def _read_settings() -> tuple[dict[str, Any], list[str]]:
         out["panel_isolation"] = isolation
     elif isolation is not None:
         warnings.append(tr("settings.panel_isolation_invalid", value=repr(isolation)))
+
+    sidebar_open_on_start = raw.get("sidebar_open_on_start")
+    if isinstance(sidebar_open_on_start, bool):
+        out["sidebar_open_on_start"] = sidebar_open_on_start
+    elif sidebar_open_on_start is not None:
+        warnings.append(tr("settings.sidebar_open_on_start_not_bool"))
 
     ui_language = raw.get("ui_language")
     if ui_language in ("en", "zh-CN"):
@@ -858,6 +870,11 @@ def apply_value(settings: dict[str, Any], key: str, value: Any) -> dict[str, Any
             )
         settings["panel_isolation"] = value
         return settings
+    if key == "sidebar_open_on_start":
+        if not isinstance(value, bool):
+            raise ToolError(tr("settings.sidebar_open_on_start_must_be_bool"), hint="true / false")
+        settings["sidebar_open_on_start"] = value
+        return settings
     if key == "ui_language":
         if value not in ("en", "zh-CN"):
             raise ToolError("ui_language must be en or zh-CN", hint="en / zh-CN")
@@ -1119,6 +1136,7 @@ def write_settings(settings: dict[str, Any], raw: dict[str, Any] | None = None) 
     merged["plugins_registry_url"] = str(settings.get("plugins_registry_url") or "")
     merged["plugins_marketplace"] = bool(settings.get("plugins_marketplace", True))
     merged["panel_isolation"] = str(settings.get("panel_isolation") or "subdomain")
+    merged["sidebar_open_on_start"] = bool(settings.get("sidebar_open_on_start", True))
     merged["ui_language"] = str(settings.get("ui_language") or "en")
     merged["app_name"] = str(settings.get("app_name") or "")
     merged["plugins"] = dict(settings["plugins"])
@@ -1158,6 +1176,7 @@ def set_values(pairs: dict[str, Any]) -> tuple[dict[str, Any], Path]:
         "plugins_registry_url": str(current.get("plugins_registry_url") or ""),
         "plugins_marketplace": bool(current.get("plugins_marketplace", True)),
         "panel_isolation": str(current.get("panel_isolation") or "subdomain"),
+        "sidebar_open_on_start": bool(current.get("sidebar_open_on_start", True)),
         "ui_language": str(current.get("ui_language") or "en"),
         "app_name": str(current.get("app_name") or ""),
         "plugins": dict(current["plugins"]),

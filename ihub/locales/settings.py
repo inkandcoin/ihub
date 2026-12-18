@@ -41,6 +41,8 @@ EN = {
     "settings.capsules_subdomains_not_bool": "capsules_subdomains is not a boolean; using the default",
     "settings.registry_url_not_string": "plugins_registry_url is not a string; using the default",
     "settings.app_name_not_string": "app_name is not a string; using the built-in name",
+    "settings.sidebar_open_on_start_not_bool": "sidebar_open_on_start is not true/false; using the default (open)",
+    "settings.sidebar_open_on_start_must_be_bool": "sidebar_open_on_start must be true or false",
     "settings.app_name_too_long_warning": (
         "app_name is longer than {limit} characters; the first {limit} are used"
     ),
@@ -213,6 +215,8 @@ ZH = {
     "settings.capsules_subdomains_not_bool": "capsules_subdomains 不是布尔值，已用默认值",
     "settings.registry_url_not_string": "plugins_registry_url 不是字符串，已用默认值",
     "settings.app_name_not_string": "app_name 不是字符串，已用内置名称",
+    "settings.sidebar_open_on_start_not_bool": "sidebar_open_on_start 不是布尔值，已用默认值（打开）",
+    "settings.sidebar_open_on_start_must_be_bool": "sidebar_open_on_start 必须是 true 或 false",
     "settings.app_name_too_long_warning": "app_name 超过 {limit} 个字符，已取前 {limit} 个",
     "settings.marketplace_not_bool": "plugins_marketplace 不是 true/false，已用默认值",
     "settings.overrides_invalid_entries": "capsules_subdomains_overrides 有非法项，已忽略",

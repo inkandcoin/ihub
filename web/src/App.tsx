@@ -11,6 +11,7 @@ import {
 } from './api'
 import { apiUrl } from './backendUrl'
 import { useAppName } from './appName'
+import { useStartupSidebarCollapsed } from './sidebarStartup'
 import { tauriBridge, formatHotkey, isTauri } from './tauriBridge'
 import Launcher, { type BuiltinToolItem } from './components/Launcher'
 import DialogHost, { uiAlert, uiPrompt } from './components/DialogHost'
@@ -134,26 +135,16 @@ export default function App() {
   // (launcher ↔ workbench ↔ settings)
   const settingsReturnView = useRef<'launcher' | 'workbench'>('workbench')
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    if (initialView === 'wall') return true
-    try {
-      return localStorage.getItem('ihub_sidebar_collapsed') === 'true'
-    } catch {
-      return false
-    }
-  })
+  // Startup state comes from `settings.json: sidebar_open_on_start`; toggling during a session is
+  // session-only (the next launch follows the setting again). The standalone wall always collapses it.
+  const [sidebarCollapsed, setSidebarCollapsed, markSidebarToggled] = useStartupSidebarCollapsed(
+    initialView === 'wall',
+  )
 
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev
-      try {
-        localStorage.setItem('ihub_sidebar_collapsed', String(next))
-      } catch {
-        // ignore storage error
-      }
-      return next
-    })
-  }, [])
+    markSidebarToggled()
+    setSidebarCollapsed((prev) => !prev)
+  }, [markSidebarToggled, setSidebarCollapsed])
   const [sidebarEditHost, setSidebarEditHost] = useState<HTMLDivElement | null>(null)
 
   const [tools, setTools] = useState<Tool[]>([])

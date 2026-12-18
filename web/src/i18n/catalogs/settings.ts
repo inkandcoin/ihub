@@ -84,6 +84,11 @@ export const en = {
   'settings.language.en': 'English',
   'settings.language.zh-CN': '简体中文',
 
+  'settings.sidebar.label': 'Open sidebar at launch',
+  'settings.sidebar.hint': 'Whether the sidebar is expanded when the ihub desktop app starts; toggling it in a session does not change this setting',
+  'settings.sidebar.savedOpen': 'Sidebar will be open at launch',
+  'settings.sidebar.savedCollapsed': 'Sidebar will be collapsed at launch',
+
   'settings.name.title': 'App name',
   'settings.name.desc':
     'What this app calls itself: the sidebar mark, the page header and the browser tab all show it.',
@@ -250,6 +255,11 @@ export const zhCN = {
   'settings.language.hint': '切换后立即生效，并写回配置项 ui_language',
   'settings.language.en': 'English',
   'settings.language.zh-CN': '简体中文',
+
+  'settings.sidebar.label': '启动时打开侧栏',
+  'settings.sidebar.hint': '启动 ihub 桌面时是否默认展开侧栏；运行中手动开合不会改动这个设置',
+  'settings.sidebar.savedOpen': '启动时将打开侧栏',
+  'settings.sidebar.savedCollapsed': '启动时将收起侧栏',
 
   'settings.name.title': '应用名称',
   'settings.name.desc': '这个程序怎么称呼自己：侧栏标记、页头和浏览器标签页都用它。',

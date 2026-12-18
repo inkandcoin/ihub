@@ -8,6 +8,7 @@ import { uiConfirm } from '../DialogHost'
 
 import { useEffect, useState } from 'react'
 import { APP_NAME_EVENT, DEFAULT_APP_NAME, MAX_APP_NAME } from '../../appName'
+import { rememberSidebarOpenOnStart, sidebarOpenOnStartOf } from '../../sidebarStartup'
 import { formatHotkey, isTauri, tauriBridge } from '../../tauriBridge'
 import { LANGUAGES, useI18n, type Lang } from '../../i18n'
 import { PANEL_SKIN_EVENT, PANEL_THEME_EVENT, SKINS, type ThemeSkin } from '../../panelPrefs'
@@ -44,6 +45,7 @@ export default function GeneralSection({
   /** Unsaved app name (null = the input shows what the config holds) */
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const [nameBusy, setNameBusy] = useState(false)
+  const [sidebarBusy, setSidebarBusy] = useState(false)
   // Running restore action ('all' / section name / leaf path), used for button disabling and labels
   const [busy, setBusy] = useState('')
   // "Backend bridge" card: the log is read on demand (disk read, possibly large — not on every settings visit)
@@ -147,6 +149,17 @@ export default function GeneralSection({
     setNameDraft(null)
     announceName(saved)
     notify(t('settings.name.saved', { name: saved.trim() || DEFAULT_APP_NAME }))
+  }
+
+  const sidebarOpenOnStart = sidebarOpenOnStartOf(settings?.sidebar_open_on_start)
+  const saveSidebarOpenOnStart = async (next: boolean) => {
+    if (sidebarBusy) return
+    setSidebarBusy(true)
+    const res = await setKey('sidebar_open_on_start', next)
+    setSidebarBusy(false)
+    if (!res.ok) return
+    rememberSidebarOpenOnStart(next)
+    notify(next ? t('settings.sidebar.savedOpen') : t('settings.sidebar.savedCollapsed'))
   }
 
   const showLog = async () => {
@@ -436,6 +449,22 @@ export default function GeneralSection({
               </option>
             ))}
           </select>
+        </FieldRow>
+
+        <FieldRow label={t('settings.sidebar.label')} hint={t('settings.sidebar.hint')}>
+          <button
+            type="button"
+            role="switch"
+            data-sidebar-open-on-start
+            aria-checked={sidebarOpenOnStart}
+            aria-label={t('settings.sidebar.label')}
+            disabled={sidebarBusy}
+            title={sidebarOpenOnStart ? t('settings.tray.toggle.off') : t('settings.tray.toggle.on')}
+            onClick={() => void saveSidebarOpenOnStart(!sidebarOpenOnStart)}
+            className={`ui-btn ${sidebarOpenOnStart ? 'ui-btn--on' : ''}`}
+          >
+            {sidebarBusy ? t('settings.busy') : sidebarOpenOnStart ? t('settings.on') : t('settings.off')}
+          </button>
         </FieldRow>
       </SectionCard>
 

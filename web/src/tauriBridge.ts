@@ -74,6 +74,8 @@ export type Settings = {
   plugins_marketplace?: boolean
   /** where a plugin panel runs (backend-owned): `subdomain` = its own origin, `off` = host origin */
   panel_isolation?: 'subdomain' | 'off'
+  /** whether the sidebar is open at startup (backend-owned; runtime toggling does not change it) */
+  sidebar_open_on_start?: boolean
   /** what the app calls itself, backend-owned; empty = the built-in name (see `appName.ts`) */
   app_name?: string
   /** plugin config section (open namespace) */
