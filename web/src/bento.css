@@ -1457,6 +1457,25 @@
   color-scheme: dark light;
 }
 
+/* 嵌入卡 + 卡内附加行（`source_error` 提示等）：正文有内边距，而 iframe 的 `height: 100%` 取的是
+   **内容区**高度 —— 下面再追加任何一行，内容就比正文高出一截，`overflow: auto` 于是永远挂着一根
+   纵向滚动条（外加卡底渐隐），改卡片尺寸也消不掉（实测天气卡 clientHeight 218 / scrollHeight 256）。
+   改成纵向弹性：frame 让出附加行要的高度，剩下的归它，附加行自己不被压缩。 */
+.bento-card__body:has(> .bento-card__embed) {
+  display: flex;
+  flex-direction: column;
+}
+
+.bento-card__body > .bento-card__embed {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+}
+
+.bento-card__body > .bento-card__embed ~ * {
+  flex: none;
+}
+
 .bento-card__blocks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
