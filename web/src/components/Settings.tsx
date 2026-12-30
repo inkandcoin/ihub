@@ -11,6 +11,7 @@ import {
 } from '../api'
 import { LANGUAGES, useI18n, type Lang } from '../i18n'
 import { PANEL_SKIN_EVENT, PANEL_THEME_EVENT, SKINS, type ThemeMode, type ThemeSkin } from '../panelPrefs'
+import { APP_NAME_EVENT, DEFAULT_APP_NAME, MAX_APP_NAME } from '../appName'
 import { Icon, type IconName } from './icons/Icon'
 import { ToolIcon } from './icons/ToolIcon'
 import '../settings.css'
@@ -117,6 +118,9 @@ export default function Settings({ onBack }: SettingsProps) {
   const [toolIcons, setToolIcons] = useState<Record<string, string>>({})
   const [pluginsLoading, setPluginsLoading] = useState(false)
 
+  const [appNameInput, setAppNameInput] = useState('')
+  const [savedAppName, setSavedAppName] = useState('')
+  const [savingAppName, setSavingAppName] = useState(false)
   const [hotkey, setHotkey] = useState('Option+Shift+Space')
   const [savedHotkey, setSavedHotkey] = useState('Option+Shift+Space')
   const [idleSecs, setIdleSecs] = useState(180)
@@ -216,8 +220,11 @@ export default function Settings({ onBack }: SettingsProps) {
           }
           setToolIcons(map)
         }
+        const name = (s.config.app_name ?? '').trim()
         const hk = s.config.launcher.hotkey || 'Option+Shift+Space'
         const idle = s.config.launcher.idle_destroy_seconds || 180
+        setAppNameInput(name)
+        setSavedAppName(name)
         setHotkey(hk)
         setSavedHotkey(hk)
         setIdleSecs(idle)
@@ -373,6 +380,36 @@ export default function Settings({ onBack }: SettingsProps) {
       notify(zh ? '配色皮肤已保存' : 'Skin saved')
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error')
+    }
+  }
+
+  const normalizedAppName = appNameInput.split(/\s+/).filter(Boolean).join(' ')
+  const isAppNameDirty = normalizedAppName !== savedAppName
+
+  const handleSaveAppName = async () => {
+    if (normalizedAppName.length > MAX_APP_NAME) {
+      notify(
+        zh ? `应用名称最多 ${MAX_APP_NAME} 个字符` : `App name must be ${MAX_APP_NAME} characters or fewer`,
+        'error',
+      )
+      return
+    }
+    setSavingAppName(true)
+    try {
+      await settingsApi.set('app_name', normalizedAppName)
+      setAppNameInput(normalizedAppName)
+      setSavedAppName(normalizedAppName)
+      setData((prev) => (prev ? { ...prev, config: { ...prev.config, app_name: normalizedAppName } } : prev))
+      window.dispatchEvent(new CustomEvent(APP_NAME_EVENT, { detail: normalizedAppName }))
+      notify(
+        normalizedAppName
+          ? (zh ? '应用名称已保存' : 'App name saved')
+          : (zh ? `已恢复默认名称 ${DEFAULT_APP_NAME}` : `Reset to default name ${DEFAULT_APP_NAME}`),
+      )
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    } finally {
+      setSavingAppName(false)
     }
   }
 
@@ -539,8 +576,45 @@ export default function Settings({ onBack }: SettingsProps) {
               <div className="st-card__head">
                 <h3 className="st-card__title">
                   <Icon name="palette" size={14} />
-                  {zh ? '语言与外观' : 'Language & Appearance'}
+                  {zh ? '基本与外观' : 'Identity & Appearance'}
                 </h3>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <label htmlFor="st-app-name" className="st-row__label">
+                    {zh ? '应用名称' : 'App Name'}
+                  </label>
+                  <p className="st-row__desc">
+                    {zh
+                      ? `显示在页头、侧栏、标签页与托盘（留空恢复 ${DEFAULT_APP_NAME}，托盘重启生效）。`
+                      : `Shown in header, sidebar, tab title, and tray (empty resets to ${DEFAULT_APP_NAME}; restart for tray).`}
+                  </p>
+                </div>
+                <div className="st-row__ctrl">
+                  <input
+                    id="st-app-name"
+                    value={appNameInput}
+                    maxLength={MAX_APP_NAME}
+                    onChange={(e) => setAppNameInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && isAppNameDirty && !savingAppName) {
+                        void handleSaveAppName()
+                      }
+                    }}
+                    placeholder={DEFAULT_APP_NAME}
+                    className="ui-input"
+                    style={{ width: 170 }}
+                  />
+                  <button
+                    type="button"
+                    className={`ui-btn${isAppNameDirty ? ' ui-btn--primary' : ''}`}
+                    disabled={!isAppNameDirty || savingAppName}
+                    onClick={() => void handleSaveAppName()}
+                  >
+                    {savingAppName ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存' : 'Save')}
+                  </button>
+                </div>
               </div>
 
               <div className="st-row">

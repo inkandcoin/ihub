@@ -1,7 +1,7 @@
 /**
  * What the app calls itself: the sidebar mark, the page header and the browser tab.
  *
- * The name is one setting (`app_name` in `~/.ihub/settings.json`, backend-owned) with one empty value
+ * The name is one setting (`app_name` in `~/.ihub/ihub.yaml`, backend-owned) with one empty value
  * meaning "the built-in name" — so a rename never gets pinned into the file and a later rename still
  * reaches every settings file written before the key existed. `index.html` carries the built-in name
  * as the `<title>` fallback, and `<DEFAULT_APP_NAME>` below is the only copy in JS.
@@ -25,8 +25,8 @@ export const MAX_APP_NAME = 32
 
 /**
  * A configured value in displayable form: whitespace-normalized (the name is always one line) and
- * falling back to the built-in name when it is empty or not a string. Mirrors the backend's
- * `_clean_app_name`, so a name written through the settings page and one read back never differ.
+ * falling back to the built-in name when it is empty or not a string. Matches the backend
+ * `app_name` normalization, so a name written through the settings page and one read back never differ.
  */
 export function appNameOf(value: unknown): string {
   if (typeof value !== 'string') return DEFAULT_APP_NAME

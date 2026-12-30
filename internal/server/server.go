@@ -888,7 +888,11 @@ func applySettingUpdate(doc *yaml.Node, key string, val any) error {
 		}
 	case "app_name":
 		if s, ok := val.(string); ok {
-			return config.SetYAMLPath(doc, []string{"app_name"}, scalarNode(s))
+			clean := strings.Join(strings.Fields(s), " ")
+			if len([]rune(clean)) > 32 {
+				return errors.New("app_name must be 32 characters or fewer")
+			}
+			return config.SetYAMLPath(doc, []string{"app_name"}, scalarNode(clean))
 		}
 	case "hotkey", "hotkeys.toggle_panel":
 		if s, ok := val.(string); ok {
