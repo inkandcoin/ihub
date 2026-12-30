@@ -175,11 +175,11 @@ func DirectClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
-			Proxy:                 nil,
-			MaxIdleConns:          32,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       60 * time.Second,
-			TLSHandshakeTimeout:   6 * time.Second,
+			Proxy:               nil,
+			MaxIdleConns:        32,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     60 * time.Second,
+			TLSHandshakeTimeout: 6 * time.Second,
 		},
 	}
 }
@@ -271,4 +271,30 @@ func Run(name string, h http.Handler) error {
 		return err
 	}
 	return nil
+}
+
+func migrateLegacyFile(target, legacy string) {
+	if target == legacy {
+		return
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		return
+	}
+	if fi, err := os.Stat(legacy); err != nil || fi.IsDir() {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err == nil {
+		_ = os.Rename(legacy, target)
+	}
+}
+
+// DataPath resolves a plugin's persistent file under its data directory, migrating legacy root files.
+func DataPath(pluginID, fileName string) string {
+	dir := strings.TrimSpace(os.Getenv("IHUB_DATA_DIR"))
+	if dir == "" {
+		dir = filepath.Join(ConfigRoot(), "data", pluginID)
+	}
+	target := filepath.Join(dir, fileName)
+	migrateLegacyFile(target, filepath.Join(ConfigRoot(), fileName))
+	return target
 }

@@ -519,3 +519,19 @@ func guessMIME(rawURL, ctype string) string {
 		return "image/x-icon"
 	}
 }
+
+// MigrateDir moves a legacy cache directory to its new path when the target does not exist yet.
+func MigrateDir(newDir, oldDir string) {
+	if newDir == oldDir {
+		return
+	}
+	if _, err := os.Stat(newDir); !os.IsNotExist(err) {
+		return
+	}
+	if fi, err := os.Stat(oldDir); err != nil || !fi.IsDir() {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(newDir), 0o755); err == nil {
+		_ = os.Rename(oldDir, newDir)
+	}
+}

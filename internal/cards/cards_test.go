@@ -84,7 +84,7 @@ func TestLoadHomepageFormatsAndInheritance(t *testing.T) {
 		t.Fatalf("unexpected favicon detail icon: %s", linkCells[0].Detail[0].Icon)
 	}
 
-	scfg := Load(paths.Root, KindServices, "zh-CN")
+	scfg := Load(filepath.Join(paths.DataDir, "services"), KindServices, "zh-CN")
 	entries := FlatEntries(scfg)
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 services, got %d", len(entries))
@@ -111,7 +111,10 @@ func TestLoadHomepageFormatsAndInheritance(t *testing.T) {
 	if err != nil || res["replaced"] != true {
 		t.Fatalf("Save failed: %v %v", res, err)
 	}
-	raw, _ := os.ReadFile(filepath.Join(paths.Root, "links.yaml"))
+	raw, _ := os.ReadFile(filepath.Join(paths.DataDir, "links", "links.yaml"))
+	if _, err := os.Stat(filepath.Join(paths.Root, "links.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("legacy root links.yaml should have been migrated")
+	}
 	if !strings.Contains(string(raw), "# my bookmarks") || !strings.Contains(string(raw), "# inline keep") {
 		t.Fatalf("comments lost after Save:\n%s", raw)
 	}
@@ -125,7 +128,7 @@ func TestLoadHomepageFormatsAndInheritance(t *testing.T) {
 	if err != nil || del["removed"] != true {
 		t.Fatalf("Remove failed: %v %v", del, err)
 	}
-	after := Load(paths.Root, KindLinks, "zh-CN")
+	after := Load(filepath.Join(paths.DataDir, "links"), KindLinks, "zh-CN")
 	if len(after.Groups[0].Entries) != 1 {
 		t.Fatalf("expected 1 remaining link, got %d", len(after.Groups[0].Entries))
 	}
@@ -216,7 +219,7 @@ func TestSavePreservesWidgetCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := Load(paths.Root, KindServices, "zh-CN")
+	cfg := Load(filepath.Join(paths.DataDir, "services"), KindServices, "zh-CN")
 	card := FlatEntries(cfg)[0]
 	if card.Title != "Proxmox 主节点" {
 		t.Fatalf("title not updated: %s", card.Title)

@@ -64,14 +64,14 @@ type feedResult struct {
 }
 
 type cacheSlot struct {
-	At     float64     `json:"at"`
-	TTL    int         `json:"ttl"`
-	Result feedResult  `json:"result"`
+	At     float64    `json:"at"`
+	TTL    int        `json:"ttl"`
+	Result feedResult `json:"result"`
 }
 
 var feedIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,47}$`)
 
-func configPath() string { return filepath.Join(kit.ConfigRoot(), "rss.json") }
+func configPath() string { return kit.DataPath("rss", "rss.json") }
 
 func validURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -460,9 +460,9 @@ func anyDate(items []feedItem) bool {
 // ---------------------------------------------------------------- cache & fetch
 
 var (
-	feedCacheMu sync.Mutex
-	feedCache   = map[string]cacheSlot{}
-	cacheLoaded bool
+	feedCacheMu  sync.Mutex
+	feedCache    = map[string]cacheSlot{}
+	cacheLoaded  bool
 	faviconStore *favicon.Store
 )
 
@@ -513,8 +513,8 @@ func fetchFeed(rawURL string, locale string) feedResult {
 	resp, err := kit.DirectClient(8 * time.Second).Do(req)
 	if err != nil {
 		return feedResult{
-			OK:     false,
-			ErrMsg: pick("暂时连不上订阅源", "Cannot reach the feed right now"),
+			OK:      false,
+			ErrMsg:  pick("暂时连不上订阅源", "Cannot reach the feed right now"),
 			ErrHint: pick("确认地址能打开（浏览器里先试一次），或稍后重试", "Check that the address opens (try it in a browser first), or retry later"),
 		}
 	}
@@ -746,7 +746,9 @@ func asBool(v any, def bool) bool {
 }
 
 func NewHandler() http.Handler {
-	faviconStore = favicon.NewStore(filepath.Join(kit.ConfigRoot(), "favicons"))
+	favDir := filepath.Join(kit.ConfigRoot(), "cache", "favicons")
+	favicon.MigrateDir(favDir, filepath.Join(kit.ConfigRoot(), "favicons"))
+	faviconStore = favicon.NewStore(favDir)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /tile/cells", func(w http.ResponseWriter, r *http.Request) {

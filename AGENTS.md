@@ -11,6 +11,7 @@ Engineering handbook for contributors and coding agents working on `ihub` (Go + 
    - Tests MUST ALWAYS set `IHUB_CONFIG_DIR` to `t.TempDir()` and never touch `~/.ihub`.
    - Human-edited config lives in `ihub.yaml` and MUST be mutated via `gopkg.in/yaml.v3` `yaml.Node` to preserve comments and key order.
    - Machine-written state lives in `state/` (never mixed into `ihub.yaml`).
+   - Top-level `~/.ihub/` contains only `ihub.yaml` and `.env` as loose files (everything else lives in `state/`, `data/<id>/`, `cache/`, `plugins/`, `capsules/`, or `run/`).
    - Plugins MUST write only to `IHUB_DATA_DIR` (`data/<id>/`) and `IHUB_CACHE_DIR` (`cache/<id>/`).
 4. **Low-memory WebView discipline**:
    - Idle desktop app MUST stay zero-WebView (~26–36 MiB `phys_footprint`).

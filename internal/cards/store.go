@@ -3,6 +3,7 @@ package cards
 import (
 	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,16 +27,17 @@ type Store struct {
 	paths config.Paths
 	fav   *favicon.Store
 
-	mu     sync.Mutex
-	svcMap map[string]*svcState
-	favMu  sync.Mutex
+	mu      sync.Mutex
+	colOnce sync.Once
+	svcMap  map[string]*svcState
+	favMu   sync.Mutex
 }
 
 // NewStore creates the built-in cards store rooted at the config directory.
 func NewStore(paths config.Paths) *Store {
 	return &Store{
 		paths:  paths,
-		fav:    favicon.NewStore(filepath.Join(paths.Root, "favicons")),
+		fav:    favicon.NewStore(newFavDir(paths)),
 		svcMap: map[string]*svcState{},
 	}
 }
@@ -47,9 +49,42 @@ func (s *Store) root() string {
 	return filepath.Dir(s.paths.ConfigFile)
 }
 
+func newFavDir(paths config.Paths) string {
+	cacheDir := paths.CacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join(paths.Root, "cache")
+	}
+	newDir := filepath.Join(cacheDir, "favicons")
+	favicon.MigrateDir(newDir, filepath.Join(paths.Root, "favicons"))
+	return newDir
+}
+
+// dirFor returns data/<kind>/ for user-curated link/service YAML files and migrates legacy root files once.
+func (s *Store) dirFor(kind Kind) string {
+	base := s.paths.DataDir
+	if base == "" {
+		base = filepath.Join(s.root(), "data")
+	}
+	s.colOnce.Do(func() {
+		for _, k := range []Kind{KindLinks, KindServices} {
+			spec := Spec(k)
+			target := filepath.Join(base, string(k), spec.FileName)
+			legacy := filepath.Join(s.root(), spec.FileName)
+			if _, err := os.Stat(target); os.IsNotExist(err) {
+				if fi, lerr := os.Stat(legacy); lerr == nil && !fi.IsDir() {
+					if os.MkdirAll(filepath.Dir(target), 0o755) == nil {
+						_ = os.Rename(legacy, target)
+					}
+				}
+			}
+		}
+	})
+	return filepath.Join(base, string(kind))
+}
+
 // Index returns the /api/links or /api/services response body.
 func (s *Store) Index(kind Kind, locale string) map[string]any {
-	cfg := Load(s.root(), kind, locale)
+	cfg := Load(s.dirFor(kind), kind, locale)
 	return map[string]any{
 		"ok":          true,
 		"groups":      cfg.Groups,
@@ -72,7 +107,7 @@ func (s *Store) ServiceWallCells(locale string, force bool) []Cell {
 // LinkWallCells returns the link.group.* bookmark group cells (never touches the network).
 func (s *Store) LinkWallCells(locale string) []Cell {
 	now := time.Now().Unix()
-	linkCfg := Load(s.root(), KindLinks, locale)
+	linkCfg := Load(s.dirFor(KindLinks), KindLinks, locale)
 
 	linkCells := []Cell{}
 	seen := map[string]bool{}
@@ -190,7 +225,7 @@ func (s *Store) runServiceRefresh(locale string, ch chan struct{}) {
 }
 
 func (s *Store) computeServiceCells(locale string) []Cell {
-	cfg := Load(s.root(), KindServices, locale)
+	cfg := Load(s.dirFor(KindServices), KindServices, locale)
 	entries := FlatEntries(cfg)
 	env := config.LoadEnv(s.paths.EnvFile)
 	outcomes := fetchServiceCards(entries, env, locale)
@@ -266,7 +301,7 @@ func (s *Store) invalidateServices() {
 
 // Probe evaluates one service card immediately, bypassing the wall TTL cache.
 func (s *Store) Probe(cardID, locale string) (map[string]any, error) {
-	cfg := Load(s.root(), KindServices, locale)
+	cfg := Load(s.dirFor(KindServices), KindServices, locale)
 	for _, card := range FlatEntries(cfg) {
 		if card.ID != cardID {
 			continue
@@ -312,7 +347,7 @@ func outcomeJSON(out outcome) map[string]any {
 
 // Favicon returns cached (or freshly fetched) icon bytes for one bookmark.
 func (s *Store) Favicon(cardID string) ([]byte, string, bool) {
-	cfg := Load(s.root(), KindLinks, "zh-CN")
+	cfg := Load(s.dirFor(KindLinks), KindLinks, "zh-CN")
 	var found *Entry
 	for _, e := range FlatEntries(cfg) {
 		if e.ID == cardID {

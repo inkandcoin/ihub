@@ -36,19 +36,19 @@ type blockSpec struct {
 }
 
 type cardSpec struct {
-	ID        string            `json:"id"`
-	Title     string            `json:"title"`
-	URL       string            `json:"url"`
-	Path      string            `json:"path"`
-	Value     string            `json:"value"`
-	Blocks    []blockSpec       `json:"blocks"`
-	Detail    []string          `json:"detail"`
-	Headers   map[string]string `json:"headers"`
-	Refresh   int               `json:"refresh"`
-	StaleAfter int              `json:"stale_after"`
-	Zone      string            `json:"zone"`
-	Span      string            `json:"span"`
-	Order     int               `json:"order"`
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	URL        string            `json:"url"`
+	Path       string            `json:"path"`
+	Value      string            `json:"value"`
+	Blocks     []blockSpec       `json:"blocks"`
+	Detail     []string          `json:"detail"`
+	Headers    map[string]string `json:"headers"`
+	Refresh    int               `json:"refresh"`
+	StaleAfter int               `json:"stale_after"`
+	Zone       string            `json:"zone"`
+	Span       string            `json:"span"`
+	Order      int               `json:"order"`
 }
 
 type cardError struct {
@@ -59,7 +59,7 @@ type cardError struct {
 func (e *cardError) Error() string { return e.Code + ": " + e.Detail }
 
 func configRoot() string { return kit.ConfigRoot() }
-func configPath() string { return filepath.Join(configRoot(), "httpjson.json") }
+func configPath() string { return kit.DataPath("httpjson", "httpjson.json") }
 func envPath() string    { return filepath.Join(configRoot(), ".env") }
 
 var slugBadChars = regexp.MustCompile(`[^a-z0-9._-]+`)
@@ -463,10 +463,10 @@ func fetchJSON(c cardSpec) (any, error) {
 }
 
 type renderedCard struct {
-	Summary string       `json:"summary"`
-	Blocks  []kit.Block  `json:"blocks"`
+	Summary string           `json:"summary"`
+	Blocks  []kit.Block      `json:"blocks"`
 	Detail  []kit.DetailItem `json:"detail"`
-	Missing []string     `json:"missing"`
+	Missing []string         `json:"missing"`
 }
 
 func renderCard(c cardSpec, doc any) (renderedCard, error) {
@@ -529,11 +529,11 @@ func renderCard(c cardSpec, doc any) (renderedCard, error) {
 // ---------------------------------------------------------------- cache
 
 type cacheEntry struct {
-	SpecHash string       `json:"spec_hash"`
-	At       int64        `json:"at"` // last attempt time
-	LastGood *cacheGood   `json:"last_good,omitempty"`
-	ErrMsg   string       `json:"err_msg,omitempty"`
-	ErrHint  string       `json:"err_hint,omitempty"`
+	SpecHash string     `json:"spec_hash"`
+	At       int64      `json:"at"` // last attempt time
+	LastGood *cacheGood `json:"last_good,omitempty"`
+	ErrMsg   string     `json:"err_msg,omitempty"`
+	ErrHint  string     `json:"err_hint,omitempty"`
 }
 
 type cacheGood struct {

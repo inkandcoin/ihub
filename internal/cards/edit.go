@@ -122,7 +122,7 @@ func (s *Store) Save(kind Kind, body map[string]any) (map[string]any, error) {
 	}
 	groupName := strField(body["group"], 24)
 
-	path := filepath.Join(s.root(), spec.FileName)
+	path := filepath.Join(s.dirFor(kind), spec.FileName)
 	doc, rootSeq, err := loadDocNode(path)
 	if err != nil {
 		return nil, err
@@ -264,7 +264,7 @@ func (s *Store) Remove(kind Kind, cardID string) (map[string]any, error) {
 		return nil, errors.New("invalid entry id")
 	}
 	spec := Spec(kind)
-	path := filepath.Join(s.root(), spec.FileName)
+	path := filepath.Join(s.dirFor(kind), spec.FileName)
 	doc, rootSeq, err := loadDocNode(path)
 	if err != nil {
 		return nil, err
