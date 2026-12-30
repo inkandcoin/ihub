@@ -216,6 +216,12 @@ func Run(name string, h http.Handler) error {
 	}
 	var ln net.Listener
 	var err error
+	var unixSockPath string
+	var unixSockFi os.FileInfo
+	removeOwnSocket := func() {
+		removeSocketIfSameFile(unixSockPath, unixSockFi)
+	}
+	defer removeOwnSocket()
 	switch {
 	case strings.HasPrefix(listenURI, "unix://"):
 		sockPath := strings.TrimPrefix(listenURI, "unix://")
@@ -224,6 +230,11 @@ func Run(name string, h http.Handler) error {
 		ln, err = net.Listen("unix", sockPath)
 		if err == nil {
 			_ = os.Chmod(sockPath, 0o600)
+			if ul, ok := ln.(*net.UnixListener); ok {
+				ul.SetUnlinkOnClose(false)
+			}
+			unixSockPath = sockPath
+			unixSockFi, _ = os.Stat(sockPath)
 		}
 	case strings.HasPrefix(listenURI, "tcp://"):
 		addr := strings.TrimPrefix(listenURI, "tcp://")
@@ -258,9 +269,7 @@ func Run(name string, h http.Handler) error {
 		defer ticker.Stop()
 		for range ticker.C {
 			if ppid := os.Getppid(); initialPPID != 1 && ppid != initialPPID {
-				if strings.Contains(listenURI, "unix://") {
-					_ = os.Remove(strings.TrimPrefix(listenURI, "unix://"))
-				}
+				removeOwnSocket()
 				os.Exit(0)
 			}
 		}
@@ -297,4 +306,16 @@ func DataPath(pluginID, fileName string) string {
 	target := filepath.Join(dir, fileName)
 	migrateLegacyFile(target, filepath.Join(ConfigRoot(), fileName))
 	return target
+}
+
+// removeSocketIfSameFile unlinks sockPath only if it still refers to the listener's own inode,
+// so a stale process shutting down never deletes a newer instance's freshly bound socket file.
+func removeSocketIfSameFile(sockPath string, fi os.FileInfo) {
+	if sockPath == "" || fi == nil {
+		return
+	}
+	cur, err := os.Lstat(sockPath)
+	if err == nil && os.SameFile(fi, cur) {
+		_ = os.Remove(sockPath)
+	}
 }
