@@ -81,6 +81,28 @@ func TestMainIndexAndPluginPanelLanguageHeaders(t *testing.T) {
 		if recJS.Code != http.StatusOK || strings.Contains(strings.ToLower(recJS.Header().Get("Content-Type")), "text/html") {
 			t.Fatalf("static JS served incorrectly: %d %s", recJS.Code, recJS.Header().Get("Content-Type"))
 		}
+		if got := recJS.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+			t.Errorf("hashed asset Cache-Control = %q, want immutable", got)
+		}
+	}
+
+	// Normal workbench HTML must not include the launcher skeleton.
+	normalBody := get("http://127.0.0.1:8790/").Body.String()
+	if strings.Contains(normalBody, "--sk-bg") {
+		t.Errorf("normal index.html unexpectedly contains launcher skeleton")
+	}
+
+	// Launcher HTML injects zero-JS skeleton with active theme from ihub.yaml.
+	launcherDark := get("http://127.0.0.1:8790/?view=launcher").Body.String()
+	if !strings.Contains(launcherDark, "--sk-bg:#1a1b1e") || !strings.Contains(launcherDark, `data-theme="dark"`) || !strings.Contains(launcherDark, `<html lang="zh-CN"`) {
+		t.Fatalf("launcher dark skeleton missing expected theme/lang/shell")
+	}
+	if err := os.WriteFile(cfgPath, []byte("version: 1\nlocale: zh-CN\nwall:\n  theme: light\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	launcherLight := get("http://127.0.0.1:8790/?view=launcher").Body.String()
+	if !strings.Contains(launcherLight, "--sk-bg:#f6f3ec") || !strings.Contains(launcherLight, `data-theme="light"`) {
+		t.Fatalf("launcher light skeleton missing expected theme")
 	}
 
 	// Plugin panel static HTML with <html lang="en"> rewritten to configured locale

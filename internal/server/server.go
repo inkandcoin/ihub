@@ -601,6 +601,9 @@ func NewHandler(deps Dependencies) http.Handler {
 			serveMainIndexHTML(w, r, webFS, deps.Paths)
 			return
 		}
+		if strings.HasPrefix(cleaned, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		fileServer.ServeHTTP(w, r)
 	})
 

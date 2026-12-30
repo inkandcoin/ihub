@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   api,
   ApiError,
@@ -13,16 +13,18 @@ import { useAppName } from './appName'
 import { useStartupSidebarCollapsed } from './sidebarStartup'
 import { formatHotkey, desktopBridge } from './desktopBridge'
 import Launcher, { type BuiltinToolItem } from './components/Launcher'
-import CardsPanel from './components/CardsPanel'
-import ClipboardPanel from './components/ClipboardPanel'
-import Rss from './components/Rss'
-import Vitals from './components/Vitals'
 import DialogHost from './components/DialogHost'
-import Dashboard, { type WallCustomize } from './components/Dashboard'
-import Settings from './components/Settings'
+import type { WallCustomize } from './components/Dashboard'
 import { BrandMark } from './components/icons/BrandMark'
 import { Icon } from './components/icons/Icon'
 import { ToolIcon } from './components/icons/ToolIcon'
+
+const CardsPanel = lazy(() => import('./components/CardsPanel'))
+const ClipboardPanel = lazy(() => import('./components/ClipboardPanel'))
+const Rss = lazy(() => import('./components/Rss'))
+const Vitals = lazy(() => import('./components/Vitals'))
+const Dashboard = lazy(() => import('./components/Dashboard'))
+const Settings = lazy(() => import('./components/Settings'))
 import {
   DEFAULT_PREFS,
   PANEL_SKIN_EVENT,
@@ -117,15 +119,15 @@ export default function App() {
     }
   }, [])
 
-  const loadRegistry = useCallback(async () => {
+  const loadRegistry = useCallback(async (includePlugins: boolean) => {
     try {
       const [toolsRes, plugsRes, setRes] = await Promise.all([
         api.tools(),
-        pluginConfigs.list(),
+        includePlugins ? pluginConfigs.list() : Promise.resolve(null),
         settingsApi.get().catch(() => null),
       ])
       setTools(toolsRes.tools ?? [])
-      setPlugins(plugsRes.plugins ?? [])
+      if (plugsRes) setPlugins(plugsRes.plugins ?? [])
       setApiError('')
       if (setRes) {
         if (setRes.config.launcher.hotkey) setHotkey(setRes.config.launcher.hotkey)
@@ -142,10 +144,13 @@ export default function App() {
     }
   }, [])
 
+  const isLauncherOnly = viewMode === 'launcher'
   useEffect(() => {
-    void loadWallFromServer()
-    void loadRegistry()
-  }, [loadWallFromServer, loadRegistry, lang])
+    if (!isLauncherOnly) {
+      void loadWallFromServer()
+    }
+    void loadRegistry(!isLauncherOnly)
+  }, [loadWallFromServer, loadRegistry, lang, isLauncherOnly])
 
   const persistPrefs = useCallback((next: PanelPrefs) => {
     setPrefs(next)
@@ -369,18 +374,20 @@ export default function App() {
     return (
       <div className="h-screen w-screen overflow-hidden" style={{ background: 'var(--ink-0)' }}>
         {launcherSubTool === 'clipboard' ? (
-          <ClipboardPanel
-            compact
-            onBack={() => setLauncherSubTool(null)}
-            onPasted={() => {
-              setLauncherSubTool(null)
-              if (isNativeLauncher) {
-                void desktopBridge.hideWindow()
-              } else {
-                setViewMode('workbench')
-              }
-            }}
-          />
+          <Suspense fallback={null}>
+            <ClipboardPanel
+              compact
+              onBack={() => setLauncherSubTool(null)}
+              onPasted={() => {
+                setLauncherSubTool(null)
+                if (isNativeLauncher) {
+                  void desktopBridge.hideWindow()
+                } else {
+                  setViewMode('workbench')
+                }
+              }}
+            />
+          </Suspense>
         ) : (
           <Launcher
             builtinTools={builtinTools}
@@ -640,51 +647,55 @@ export default function App() {
 
         {isWallTool ? (
           <section className="tool-page" data-tool-page="dashboard">
-            <Dashboard
-              customize={customize}
-              tools={tools}
-              plugins={plugins}
-              registryNonce={registryNonce}
-              onOpenTool={handleSelectTool}
-              sidebarEditHost={sidebarEditHost}
-            />
+            <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
+              <Dashboard
+                customize={customize}
+                tools={tools}
+                plugins={plugins}
+                registryNonce={registryNonce}
+                onOpenTool={handleSelectTool}
+                sidebarEditHost={sidebarEditHost}
+              />
+            </Suspense>
           </section>
         ) : (
           <div className={`flex-1 min-h-0 ${activeTool?.panel && activeToolId !== 'services' && activeToolId !== 'links' && activeToolId !== 'rss' && activeToolId !== 'vitals' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto relative'}`}>
-            {viewMode === 'settings' ? (
-              <Settings onBack={() => setViewMode('workbench')} />
-            ) : activeToolId === 'clipboard' ? (
-              <ClipboardPanel />
-            ) : activeToolId === 'services' ? (
-              <section className="workbench-panel">
-                <CardsPanel kind="services" />
-              </section>
-            ) : activeToolId === 'links' ? (
-              <section className="workbench-panel">
-                <CardsPanel kind="links" />
-              </section>
-            ) : activeToolId === 'rss' ? (
-              <section className="workbench-panel">
-                <Rss />
-              </section>
-            ) : activeToolId === 'vitals' ? (
-              <section className="workbench-panel">
-                <Vitals />
-              </section>
-            ) : activeTool?.panel ? (
-              <iframe
-                key={activeTool.id}
-                ref={panelIframeRef}
-                src={activeTool.panel}
-                title={activeTool.name}
-                onLoad={postPanelTheme}
-                className="tool-panel-frame"
-              />
-            ) : (
-              <div className="p-8 text-sm" style={{ color: 'var(--ink-text-2)' }}>
-                {activeTool ? `${activeTool.name}: ${activeTool.description}` : ''}
-              </div>
-            )}
+            <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
+              {viewMode === 'settings' ? (
+                <Settings onBack={() => setViewMode('workbench')} />
+              ) : activeToolId === 'clipboard' ? (
+                <ClipboardPanel />
+              ) : activeToolId === 'services' ? (
+                <section className="workbench-panel">
+                  <CardsPanel kind="services" />
+                </section>
+              ) : activeToolId === 'links' ? (
+                <section className="workbench-panel">
+                  <CardsPanel kind="links" />
+                </section>
+              ) : activeToolId === 'rss' ? (
+                <section className="workbench-panel">
+                  <Rss />
+                </section>
+              ) : activeToolId === 'vitals' ? (
+                <section className="workbench-panel">
+                  <Vitals />
+                </section>
+              ) : activeTool?.panel ? (
+                <iframe
+                  key={activeTool.id}
+                  ref={panelIframeRef}
+                  src={activeTool.panel}
+                  title={activeTool.name}
+                  onLoad={postPanelTheme}
+                  className="tool-panel-frame"
+                />
+              ) : (
+                <div className="p-8 text-sm" style={{ color: 'var(--ink-text-2)' }}>
+                  {activeTool ? `${activeTool.name}: ${activeTool.description}` : ''}
+                </div>
+              )}
+            </Suspense>
           </div>
         )}
       </main>

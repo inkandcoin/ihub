@@ -225,11 +225,14 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		cancelIdleTimerLocked()
 		launcherPinned = false
 		// Blur hiding is handled by our own listener so pin can suspend it dynamically.
+		// Start Hidden and reveal on WebViewDidFinishNavigation (with a safety timer) so
+		// cold starts never flash an empty translucent rectangle while WebKit boots.
 		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name:            "launcher",
 			Title:           "ihub Launcher",
 			Width:           680,
 			Height:          460,
+			Hidden:          true,
 			Frameless:       true,
 			AlwaysOnTop:     true,
 			HideOnFocusLost: false,
@@ -251,9 +254,32 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		launcherWin = w
 		mu.Unlock()
 
-		// Make the freshly created panel visible and key so clicking outside resigns key and hides it.
-		w.Show()
-		w.Focus()
+		var revealOnce sync.Once
+		var timerMu sync.Mutex
+		var fallbackTimer *time.Timer
+		reveal := func() {
+			revealOnce.Do(func() {
+				timerMu.Lock()
+				if fallbackTimer != nil {
+					fallbackTimer.Stop()
+				}
+				timerMu.Unlock()
+				mu.Lock()
+				stillCurrent := launcherWin == w
+				mu.Unlock()
+				if !stillCurrent {
+					return
+				}
+				w.Show()
+				w.Focus()
+			})
+		}
+		timerMu.Lock()
+		fallbackTimer = time.AfterFunc(600*time.Millisecond, reveal)
+		timerMu.Unlock()
+		w.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(*application.WindowEvent) {
+			reveal()
+		})
 
 		w.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) {
 			mu.Lock()
@@ -296,6 +322,18 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 				runtime.GC()
 			}()
 		})
+	}
+
+	hideLauncher = func() {
+		mu.Lock()
+		w := launcherWin
+		if w == nil {
+			mu.Unlock()
+			return
+		}
+		scheduleLauncherDestroyLocked()
+		mu.Unlock()
+		w.Hide()
 	}
 
 	toggleLauncher = func() {
