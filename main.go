@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -79,9 +80,7 @@ func run(args []string) int {
 	case "auth":
 		return runAuth(paths, locale, args[1:])
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", args[0])
-		printUsage()
-		return 2
+		return runPluginCLI(paths, cfg, locale, args)
 	}
 }
 
@@ -108,6 +107,7 @@ func runAuth(paths config.Paths, locale string, args []string) int {
 }
 
 func runDesktop(paths config.Paths, cfg config.Config, locale string) int {
+	defer server.RemoveHostDiscovery(paths)
 	if err := paths.EnsureLayout(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
@@ -129,6 +129,7 @@ func runDesktop(paths config.Paths, cfg config.Config, locale string) int {
 	}()
 
 	err := launcher.RunDesktop(cfg, locale, func(cb launcher.DesktopCallbacks) http.Handler {
+		_ = server.WriteHostDiscovery(paths, cb.BaseURL)
 		return server.NewHandler(server.Dependencies{
 			Mode:      "desktop",
 			Paths:     paths,
@@ -185,6 +186,12 @@ func runServe(paths config.Paths, cfg config.Config, args []string) int {
 		Clipboard: clipStore,
 		Plugins:   plugMgr,
 	})
+	bindHost := *host
+	if bindHost == "" || bindHost == "0.0.0.0" || bindHost == "::" {
+		bindHost = "127.0.0.1"
+	}
+	_ = server.WriteHostDiscovery(paths, fmt.Sprintf("http://%s:%d", bindHost, *port))
+	defer server.RemoveHostDiscovery(paths)
 	if err := launcher.RunServer(*host, *port, handler); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
@@ -624,6 +631,184 @@ func runPlugin(paths config.Paths, cfg config.Config, locale string, args []stri
 	}
 }
 
+// runPluginCLI handles top-level commands contributed by plugins' manifest `cli` field.
+// It executes inside an already-running ihub host when one is found (so stateful plugins such
+// as rclone stay in their live process), falling back to running through a local plugin
+// Manager when no host is running. Both paths share plugin.Manager's leaf parser.
+func runPluginCLI(paths config.Paths, cfg config.Config, locale string, args []string) int {
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--locale" && i+1 < len(args) {
+			locale = i18n.NormalizeLocale(args[i+1])
+			i++
+			continue
+		}
+		if strings.HasPrefix(args[i], "--locale=") {
+			locale = i18n.NormalizeLocale(strings.TrimPrefix(args[i], "--locale="))
+			continue
+		}
+		filtered = append(filtered, args[i])
+	}
+	if len(filtered) == 0 {
+		printUsage()
+		return 2
+	}
+	loc := i18n.ResolveLocale(locale, cfg.Locale)
+	command := filtered[0]
+	cmdArgs := filtered[1:]
+
+	mgr := plugin.NewManager(paths)
+	mgr.SetSocketNamespace("cli-" + strconv.Itoa(os.Getpid()))
+	defer mgr.Close()
+
+	subName, rest, helpText, cliErr := mgr.PreviewCLITerminal(command, cmdArgs, loc)
+	if cliErr != nil {
+		fmt.Fprintf(os.Stderr, "error: %s\n", cliErr.Message)
+		if cliErr.Hint != "" {
+			fmt.Fprintln(os.Stderr, cliErr.Hint)
+		}
+		known := false
+		for _, n := range mgr.CLINames(loc) {
+			if strings.EqualFold(n, command) {
+				known = true
+				break
+			}
+		}
+		if !known {
+			fmt.Fprintln(os.Stderr)
+			printUsage()
+		}
+		return 2
+	}
+	if helpText != "" {
+		fmt.Print(helpText)
+		return 0
+	}
+	if rest == nil {
+		rest = []string{}
+	}
+
+	if baseURL, ok := server.DiscoverRunningHost(context.Background(), paths); ok {
+		if code, handled := callRemotePluginCLI(baseURL, paths, command, subName, rest); handled {
+			return code
+		}
+	}
+
+	runCtx, cancel := context.WithTimeout(context.Background(), 11*time.Minute)
+	defer cancel()
+	res, err2 := mgr.RunCLITerminal(runCtx, command, subName, rest, loc)
+	if err2 != nil {
+		fmt.Fprintf(os.Stderr, "error: %s\n", err2.Message)
+		if err2.Hint != "" {
+			fmt.Fprintln(os.Stderr, err2.Hint)
+		}
+		return 2
+	}
+	return printPluginCLITerminalResult(res)
+}
+
+// callRemotePluginCLI posts to a live host's /api/commands/run.
+// handled=false means the host could not serve it (unreachable / old binary) → use local fallback.
+func callRemotePluginCLI(baseURL string, paths config.Paths, command, sub string, argv []string) (int, bool) {
+	body, err := json.Marshal(map[string]any{"command": command, "sub": sub, "argv": argv})
+	if err != nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/commands/run", bytes.NewReader(body))
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tok, err := server.EnsureManagementToken(paths); err == nil {
+		req.Header.Set("X-IHub-Management-Token", tok)
+	}
+	// Direct loopback client: never send local management tokens through an HTTP proxy.
+	tr := &http.Transport{Proxy: nil}
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Minute}).Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusOK {
+		var payload struct {
+			Result plugin.CLIRunResult `json:"result"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			return 0, false
+		}
+		return printPluginCLITerminalResult(payload.Result), true
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		var e struct {
+			Error string `json:"error"`
+			Hint  string `json:"hint"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		if e.Error != "" {
+			fmt.Fprintf(os.Stderr, "error: %s\n", e.Error)
+			if e.Hint != "" {
+				fmt.Fprintln(os.Stderr, e.Hint)
+			}
+			return 2, true
+		}
+	}
+	// 401/403/404/5xx → local fallback executes directly with this terminal's user permissions.
+	return 0, false
+}
+
+func printPluginCLITerminalResult(res plugin.CLIRunResult) int {
+	jsonMode := false
+	for _, tok := range res.Argv {
+		if tok == "-j" || tok == "--json" {
+			jsonMode = true
+			break
+		}
+	}
+	exitCode := res.Exit
+	if exitCode == 0 && !res.OK {
+		exitCode = 1
+	}
+
+	if jsonMode {
+		out := strings.TrimRight(res.Text, "\n")
+		if out == "" && res.Error != "" {
+			raw, _ := json.Marshal(map[string]any{"ok": false, "error": res.Error, "hint": res.Hint})
+			out = string(raw)
+		}
+		if out != "" {
+			fmt.Println(out)
+		}
+		if exitCode != 0 {
+			return exitCode
+		}
+		return 0
+	}
+
+	if res.OK {
+		if res.Text != "" {
+			fmt.Println(strings.TrimRight(res.Text, "\n"))
+		}
+		return exitCode
+	}
+	if res.Error != "" {
+		fmt.Fprintf(os.Stderr, "× %s\n", res.Error)
+	}
+	if res.Stderr != "" {
+		fmt.Fprintln(os.Stderr, strings.TrimRight(res.Stderr, "\n"))
+	}
+	if res.Hint != "" {
+		fmt.Fprintln(os.Stderr, res.Hint)
+	}
+	if res.Error == "" && res.Stderr == "" && res.Text != "" {
+		fmt.Fprintln(os.Stderr, strings.TrimRight(res.Text, "\n"))
+	}
+	return exitCode
+}
+
 func printJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
@@ -642,6 +827,7 @@ Usage:
   ihub clipboard <subcmd>  Manage clipboard history (list | add | pin | delete | clear)
   ihub plugin <subcmd>     Manage plugins (list | link | install | remove | enable | disable | tiles)
   ihub auth token          Print the management token for remote/API management requests
+  ihub <plugin-cmd> ...    Run a plugin's declared CLI command (e.g. ihub zdic 汉, ihub rclone list)
 `, config.Version)
 }
 

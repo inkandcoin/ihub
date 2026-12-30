@@ -176,6 +176,8 @@ export default function Launcher({
   const [commands, setCommands] = useState<LauncherCommand[]>([])
   /** The last command run: its captured output and exit code (null = no result panel) */
   const [result, setResult] = useState<CommandRunResult | null>(null)
+  const [showRawJSON, setShowRawJSON] = useState(false)
+  const [copiedOutput, setCopiedOutput] = useState(false)
   const [running, setRunning] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -636,6 +638,8 @@ export default function Launcher({
     setRunning(true)
     setOpenError('')
     setResult(null)
+    setShowRawJSON(false)
+    setCopiedOutput(false)
     try {
       const res = await api.runCommand({
         command: parsed.command.command,
@@ -712,14 +716,25 @@ export default function Launcher({
     }
   }
 
-  const commandOutput = !result    ? ''
+  const commandHumanText = !result
+    ? ''
     : result.ok
       ? result.text.trim()
-      : // `data` means stdout *was* the structured error body (already lifted into error/hint):
-        // don't print it twice.
-        [result.error, (result.stderr || (result.data ? '' : result.text)).trim()]
-          .filter(Boolean)
+      : [
+          result.error.trim(),
+          (result.stderr || (result.data ? '' : result.text)).trim(),
+        ]
+          .filter((part, idx) => part && (idx === 0 || (part !== result.error.trim() && !result.error.includes(part))))
           .join('\n\n')
+  const commandRawText = !result
+    ? ''
+    : result.data !== null && result.data !== undefined
+      ? JSON.stringify(result.data, null, 2)
+      : result.text
+  const commandOutput = showRawJSON ? commandRawText : commandHumanText
+  const resultHint = result?.hint?.trim() || ''
+  const showHint = Boolean(resultHint && !commandOutput.includes(resultHint))
+  const resultLink = findCommandResultLink(result?.data)
   const missingHint = !parsedCommand
     ? ''
     : parsedCommand.missing === 'subcommand'
@@ -857,16 +872,61 @@ export default function Launcher({
               {' · '}
               {result.duration_ms}ms
             </span>
-            <button
-              onClick={() => setResult(null)}
-              className="ui-btn ui-btn--ghost ui-btn--sm ui-btn--icon ml-auto"
-              aria-label={t('launcher.commandCloseResult')}
-            >
-              <Icon name="close" size={12} />
-            </button>
+            <div className="ui-launcher__result-actions">
+              <button
+                type="button"
+                onClick={() => setShowRawJSON((v) => !v)}
+                className="ui-launcher__result-btn font-medium"
+                title={showRawJSON ? t('launcher.commandToggleText') : t('launcher.commandToggleJSON')}
+                aria-label={showRawJSON ? t('launcher.commandToggleText') : t('launcher.commandToggleJSON')}
+              >
+                {showRawJSON ? t('launcher.commandToggleText') : 'JSON'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = commandOutput || t('launcher.commandNoOutput')
+                  void navigator.clipboard
+                    .writeText(text)
+                    .then(() => {
+                      setCopiedOutput(true)
+                      window.setTimeout(() => setCopiedOutput(false), 1500)
+                    })
+                    .catch(() => {})
+                }}
+                className="ui-launcher__result-btn"
+                title={t('launcher.commandCopy')}
+                aria-label={t('launcher.commandCopy')}
+              >
+                <Icon name={copiedOutput ? 'check' : 'copy'} size={12} />
+              </button>
+              {resultLink && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void api.openExternalUrl(resultLink).catch(() => {})
+                  }}
+                  className="ui-launcher__result-btn"
+                  title={t('launcher.commandOpenLink')}
+                  aria-label={t('launcher.commandOpenLink')}
+                >
+                  <Icon name="external" size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setResult(null)}
+                className="ui-launcher__result-btn"
+                aria-label={t('launcher.commandCloseResult')}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            </div>
           </div>
-          <pre className="ui-launcher__output">{commandOutput || t('launcher.commandNoOutput')}</pre>
-          {result.hint && <div className="ui-launcher__result-hint">{result.hint}</div>}
+          <pre className={`ui-launcher__output${showRawJSON ? ' ui-launcher__output--raw' : ''}`}>
+            {commandOutput || t('launcher.commandNoOutput')}
+          </pre>
+          {showHint && <div className="ui-launcher__result-hint">{resultHint}</div>}
         </div>
       )}
 
@@ -1064,4 +1124,20 @@ export default function Launcher({
       </div>
     </div>
   )
+}
+
+/** Find a safe http(s) link in a command's JSON payload (top-level url or result.url). */
+function findCommandResultLink(data: unknown): string {
+  if (!data || typeof data !== 'object') return ''
+  const rec = data as Record<string, unknown>
+  const candidates = [
+    typeof rec.url === 'string' ? rec.url : '',
+    rec.result && typeof rec.result === 'object' && typeof (rec.result as Record<string, unknown>).url === 'string'
+      ? ((rec.result as Record<string, unknown>).url as string)
+      : '',
+  ]
+  for (const c of candidates) {
+    if (c.startsWith('https://') || c.startsWith('http://')) return c
+  }
+  return ''
 }

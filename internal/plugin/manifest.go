@@ -50,6 +50,7 @@ type Manifest struct {
 	BackgroundIntervalSeconds int                `json:"background_interval_seconds,omitempty"`
 	APIPrefixes               []string           `json:"api_prefixes,omitempty"`
 	Tiles                     []TileSpec         `json:"tiles,omitempty"`
+	CLI                       *CLISpec           `json:"cli,omitempty"`
 	Icon                      string             `json:"icon,omitempty"`
 	DefaultRuntime            string             `json:"default_runtime,omitempty"` // inprocess | process (for plugins with an in-process Go handler)
 	InProcessOnly             bool               `json:"inprocess_only,omitempty"`  // plugin must always run in-process (e.g. system clipboard watcher)
@@ -119,6 +120,11 @@ func LoadManifest(dir string) (Manifest, error) {
 	if m.Panel != "" {
 		if _, err := resolveSafeSubpath(dir, m.Panel); err != nil {
 			return Manifest{}, fmt.Errorf("invalid panel path %q in plugin %q: %w", m.Panel, m.ID, err)
+		}
+	}
+	if m.CLI != nil {
+		if err := ValidateCLI(m.CLI); err != nil {
+			return Manifest{}, fmt.Errorf("invalid cli declaration in plugin %q: %w", m.ID, err)
 		}
 	}
 	return m, nil

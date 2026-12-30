@@ -142,6 +142,7 @@ func NewHandler(deps Dependencies) http.Handler {
 			"mode":            deps.Mode,
 			"locale":          locale,
 			"pid":             os.Getpid(),
+			"config_root":     deps.Paths.Root,
 			"go_alloc_mb":     float64(m.Alloc) / (1024 * 1024),
 			"plugins_total":   len(plugins),
 			"plugins_running": deps.Plugins.RunningCount(),
@@ -189,8 +190,43 @@ func NewHandler(deps Dependencies) http.Handler {
 	})
 
 	api.HandleFunc("GET /api/commands", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "commands": []any{}})
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		commands := []map[string]any{}
+		if deps.Plugins != nil {
+			commands = deps.Plugins.CLICommandsCatalog(locale, requestBaseURL(r))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "commands": commands})
 	})
+
+	// Execute one declared plugin CLI command with the same leaf parser as terminal `ihub <cmd>`.
+	// Returns HTTP 200 with {ok: true, result} even when the command itself exits non-zero so the
+	// launcher can render captured output/error/hint; invalid requests return 400 {ok:false,error,hint}.
+	api.HandleFunc("POST /api/commands/run", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		locale := localeForRequest(r, deps.Paths)
+		var body struct {
+			Command string   `json:"command"`
+			Sub     string   `json:"sub"`
+			Argv    []string `json:"argv"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.bad_json")})
+			return
+		}
+		if deps.Plugins == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "plugin manager unavailable"})
+			return
+		}
+		if body.Argv == nil {
+			body.Argv = []string{}
+		}
+		result, cliErr := deps.Plugins.RunCLICommand(r.Context(), body.Command, body.Sub, body.Argv, locale)
+		if cliErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cliErr.Message, "hint": cliErr.Hint})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+	}))
 
 	api.HandleFunc("GET /api/dashboard/wall", func(w http.ResponseWriter, r *http.Request) {
 		res, err := deps.Wall.Read()

@@ -25,5 +25,27 @@
       },
       "path": "/tile"
     }
-  ]
+  ],
+  "cli": {
+    "command": "hello",
+    "help": {
+      "en": "Greet from the reference plugin",
+      "zh-CN": "向参考插件问好"
+    },
+    "method": "GET",
+    "path": "/api/ping",
+    "format": "{{message}}",
+    "params": [
+      {
+        "name": "name",
+        "positional": true,
+        "nargs": "?",
+        "default": "",
+        "help": {
+          "en": "Optional name to greet",
+          "zh-CN": "可选的问候对象名字"
+        }
+      }
+    ]
+  }
 }

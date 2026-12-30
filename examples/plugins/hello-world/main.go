@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/inkandcoin/ihub/internal/plugkit"
@@ -36,6 +37,12 @@ func main() {
 		msg := "Hello from isolated plugin process!"
 		if plugkit.IsZh(plugkit.Locale(r)) {
 			msg = "来自独立插件进程的问候！"
+		}
+		if name := strings.TrimSpace(r.URL.Query().Get("name")); name != "" {
+			msg = "Hello, " + name + "!"
+			if plugkit.IsZh(plugkit.Locale(r)) {
+				msg = "你好，" + name + "！"
+			}
 		}
 		plugkit.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,

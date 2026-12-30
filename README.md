@@ -57,6 +57,7 @@ make build-server
 CGO_ENABLED=0 go build -o examples/plugins/hello-world/hello-world ./examples/plugins/hello-world
 ./bin/ihub plugin link ./examples/plugins/hello-world
 ./bin/ihub plugin list
+./bin/ihub hello Alice            # Plugin CLI (`cli` in manifest.json), also available in the Launcher
 
 # Build desktop app (zero-cgo purego on macOS)
 make package-macos
@@ -65,6 +66,32 @@ open bin/ihub.app
 # Cross-compile static Linux amd64 binary for Docker / home servers
 make build-linux
 ```
+
+## Plugin CLI Commands (`manifest.json` → `cli`)
+
+Plugins declare terminal + Launcher CLI commands in `manifest.json` (no host code changes). Each leaf maps to one of **that plugin's own HTTP routes**, so terminal `ihub <cmd>` and the Launcher (`POST /api/commands/run`) share the exact same argv parser and backend handler:
+
+```json
+{
+  "cli": {
+    "command": "zdic",
+    "help": { "en": "Look up on Zdic", "zh-CN": "在汉典查字词" },
+    "method": "GET",
+    "path": "/api/zdic",
+    "params": [
+      { "name": "words", "key": "q", "positional": true, "nargs": "*", "join": " ", "help": "Word to look up" },
+      { "name": "traditional", "short": "t", "type": "bool", "default": false, "help": "Traditional form" }
+    ]
+  }
+}
+```
+
+- **Face or `subcommands`**: declare `method`/`path`/`params` directly, or `subcommands: [{"name", "help", "method", "path", "params", "implicit", "interactive", "format", "timeout_seconds"}]`. With `implicit: true` on one subcommand, `ihub memos 今天` runs `memos new 今天`. `interactive: true` leaves are refused in the Launcher.
+- **Params**: `type` (`str` default, `int`, `float`, `bool` switch), `positional`, `nargs` (`?`/`*`/`+`), `choices`, `short`, `default`, `required` (defaults to true for positionals other than `?` when `default` is omitted), `help` (string or `{en, zh-CN}`), `in` (`query` | `body` | `path`), `key` (HTTP field name override), `join` (separator to join multi-value positionals into one string). Path `{name}` placeholders automatically bind to the positional/param named `name`; other params default to `query` for GET/HEAD/DELETE and JSON `body` for POST/PUT/PATCH.
+- **Output** (same `result.text` in terminal and Launcher; `--json` always equals the HTTP body): human text is picked in order from ① plugin `text` field in the JSON response (`text_field` overrides its path, `"-"` disables it) → ② `format` Go `text/template` (simple `{{field}}`/`{{a.b}}` shorthands plus `range`/`if` and helpers `get`, `join`, `trunc`, `default`, `json`, `bytesH`, `first`) → ③ built-in smart pretty view (key/value pairs, numbered string lists, compact item summaries, noise keys omitted). Argument errors exit `2`; plugin failures exit `1` and lift `error`/`hint`. The Launcher result card offers JSON/text toggle, copy, and open-link actions.
+- **Running host reuse**: `ihub`/`serve` records `run/host.json` (`0600`); terminal plugin commands execute inside that live host when reachable (verified by `/api/health` PID + `config_root`) so stateful plugins like `rclone` stay in their running process, and fall back to a local on-demand Manager (with isolated per-PID sockets) when no host is running.
+- **API**: `GET /api/commands` publishes the localized catalog. `POST /api/commands/run` requires the management token and origin checks; returns `{ok: true, result}` (even for non-zero exits) and HTTP 400 `{ok: false, error, hint}` for unknown/interactive commands or invalid request shapes.
+- **Built-ins**: `links`, `services` (`list`/`probe`), `rss` (`list`/`items`/`refresh`) and `vitals` ship CLI declarations out of the box. `cli.command` may not shadow host commands (`plugin`, `serve`, etc.).
 
 ## Configuration Layout (`~/.ihub/`)
 
@@ -77,7 +104,7 @@ make build-linux
 ├── cache/             # Disposable caches (SWR tiles, favicons, logs)
 ├── plugins/           # Installed or linked plugin directories
 ├── capsules/          # Single-file HTML apps (scanned verbatim)
-└── run/               # Ephemeral UDS sockets (0600)
+└── run/               # Ephemeral UDS sockets and host discovery (0600)
 ```
 
 ## Documentation

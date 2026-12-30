@@ -57,6 +57,7 @@ make build-server
 CGO_ENABLED=0 go build -o examples/plugins/hello-world/hello-world ./examples/plugins/hello-world
 ./bin/ihub plugin link ./examples/plugins/hello-world
 ./bin/ihub plugin list
+./bin/ihub hello 小明            # 插件命令（manifest.json 的 `cli`），启动器中输入同样可用
 
 # 打包 macOS 零 cgo 桌面应用
 make package-macos
@@ -65,6 +66,32 @@ open bin/ihub.app
 # 交叉编译 Linux amd64 静态服务端二进制（用于 Docker / 家庭服务器）
 make build-linux
 ```
+
+## 插件命令行（`manifest.json` → `cli`）
+
+插件在 `manifest.json` 里声明 `cli` 即可同时拥有终端命令（`ihub <命令> ...`）和启动器命令行模式，无需改宿主代码。每个叶子节点映射到**该插件自身的一个 HTTP 路由**，因此终端与启动器（`POST /api/commands/run`）共用同一个 argv 解析器和后端处理逻辑：
+
+```json
+{
+  "cli": {
+    "command": "zdic",
+    "help": { "en": "Look up on Zdic", "zh-CN": "在汉典查字词" },
+    "method": "GET",
+    "path": "/api/zdic",
+    "params": [
+      { "name": "words", "key": "q", "positional": true, "nargs": "*", "join": " ", "help": "要查询的字或词" },
+      { "name": "traditional", "short": "t", "type": "bool", "default": false, "help": "繁体字形" }
+    ]
+  }
+}
+```
+
+- **单命令或子命令**：可直接声明 `method`/`path`/`params`，或声明 `subcommands: [{"name", "help", "method", "path", "params", "implicit", "interactive", "format", "timeout_seconds"}]`。某个子命令设 `implicit: true` 时，`ihub memos 今天` 会自动执行 `memos new 今天`。`interactive: true` 的命令在启动器中被拒绝执行。
+- **参数（params）**：`type`（默认 `str`，另有 `int`/`float`/`bool` 开关）、`positional`、`nargs`（`?`/`*`/`+`）、`choices`、`short`、`default`、`required`（默认规则：非 `?` 的位置参数未写 `default` 即视为必填；`nargs: "*"` 若可留空需写 `"default": []` 或 `"required": false`）、`help`（字符串或 `{en, zh-CN}`）、`in`（`query`/`body`/`path`）、`key`（映射到 HTTP 的字段名）、`join`（把多值位置参数用指定分隔符拼成一个字符串）。路径中的 `{name}` 占位符自动绑定同名参数；其余参数在 GET/HEAD/DELETE 默认走 `query`，在 POST/PUT/PATCH 默认走 JSON `body`。
+- **输出约定**（终端和启动器共用同一份 `result.text`；`--json` 始终等于 HTTP 响应体）：人类可读文本按优先级选取 ① 插件响应 JSON 中附带的 `text` 字段（`text_field` 可改字段路径，`"-"` 表示禁用）→ ② `format` 模板（支持简单 `{{字段}}`/`{{a.b}}` 占位符以及 Go `text/template` 的 `range`/`if`，内置 `get`、`join`、`trunc`、`default`、`json`、`bytesH`、`first` 函数）→ ③ 内置通用智能排版（键值对齐、字符串数组编号、列表摘要、自动过滤噪音字段）。参数错误退出码为 `2`；插件执行失败退出码为 `1` 并提取 `error`/`hint`。启动器结果卡片支持原始 JSON 切换、一键复制和打开链接。
+- **复用运行中的宿主**：`ihub`/`serve` 运行时写入 `run/host.json`（`0600`）。终端执行插件命令时，若发现本机已有同一配置目录的宿主在运行（通过 `/api/health` 的 PID 与 `config_root` 双重校验），命令会在该宿主进程内执行——像 `rclone` 这类有状态插件因此留在原进程中，不会另起临时子进程；无宿主运行时则回退到本地按需拉起的插件 Manager（使用按 PID 隔离的独立 socket）。
+- **HTTP 接口**：`GET /api/commands` 返回本地化命令目录；`POST /api/commands/run` 需要管理令牌并通过同源校验，执行成功返回 HTTP 200 `{ok: true, result}`（即使命令退出码非 0），未知命令/交互式命令/非法请求返回 400 `{ok: false, error, hint}`。
+- **内置插件命令**：自带 `links`、`services`（`list`/`probe`）、`rss`（`list`/`items`/`refresh`）和 `vitals`。`cli.command` 不得与宿主保留命令（如 `plugin`、`serve`）重名。
 
 ## 配置与数据目录（`~/.ihub/`）
 
@@ -77,7 +104,7 @@ make build-linux
 ├── cache/             # 可随时清理的缓存（SWR、图标、日志）
 ├── plugins/           # 插件包或软链接目录
 ├── capsules/          # 单文件 HTML 胶囊（目录扫描即真源）
-└── run/               # 运行期 UDS socket（0600）
+└── run/               # 运行期 UDS socket 与宿主发现文件（0600）
 ```
 
 ## 文档

@@ -147,6 +147,19 @@ type Manager struct {
 	clipMu       sync.RWMutex
 	clipStore    *clipboard.Store
 	hideLauncher func()
+	socketSuffix string
+}
+
+// SetSocketNamespace isolates spawned plugin sockets from a concurrently running host's
+// default sockets (used by short-lived CLI fallback Managers).
+func (m *Manager) SetSocketNamespace(ns string) {
+	clean := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, strings.TrimSpace(ns))
+	m.socketSuffix = clean
 }
 
 // NewManager creates a Manager rooted at paths and starts its idle reaper loop.
@@ -1117,14 +1130,18 @@ func disabledSet(list []string) map[string]bool {
 
 // resolveSocketPath keeps the UDS path within macOS/BSD's 104-byte sun_path limit.
 func (m *Manager) resolveSocketPath(id string) string {
-	preferred := m.paths.PluginSocketPath(id)
+	name := id
+	if m.socketSuffix != "" {
+		name = id + "-" + m.socketSuffix
+	}
+	preferred := m.paths.PluginSocketPath(name)
 	if len(preferred) <= 96 {
 		return preferred
 	}
 	sum := sha256.Sum256([]byte(m.paths.Root))
 	shortDir := filepath.Join("/tmp", "ihub-"+hex.EncodeToString(sum[:4]))
 	_ = os.MkdirAll(shortDir, 0o700)
-	return filepath.Join(shortDir, id+".sock")
+	return filepath.Join(shortDir, name+".sock")
 }
 
 type limitedWriter struct {

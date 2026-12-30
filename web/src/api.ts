@@ -523,27 +523,17 @@ export const api = {
       plugins_running: number
     }>('/api/health', {}, { timeoutMs: 5_000 }),
   commands: () => request<{ ok: boolean; commands: LauncherCommandEntry[] }>('/api/commands'),
-  runCommand: async (_payload: {
-    command: string
-    sub?: string
-    argv: string[]
-  }): Promise<{ ok: boolean; result: CommandRunResult }> => ({
-    ok: false,
-    result: {
-      ok: false,
-      exit: 1,
-      command: _payload.command,
-      sub: _payload.sub ?? '',
-      argv: _payload.argv,
-      text: '',
-      stderr: '',
-      data: null,
-      error: 'CLI command execution is not exposed over HTTP',
-      hint: 'Run ihub commands in your terminal',
-      truncated: false,
-      duration_ms: 0,
-    },
-  }),
+  openExternalUrl: (url: string) =>
+    request<{ ok: boolean; target?: string }>('/api/window/open', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  runCommand: (payload: { command: string; sub?: string; argv: string[] }) =>
+    request<{ ok: boolean; result: CommandRunResult }>(
+      '/api/commands/run',
+      { method: 'POST', body: JSON.stringify(payload) },
+      { timeoutMs: 180_000 },
+    ),
   dashboardCells: (refresh = false) =>
     request<CellListResult>(
       `/api/dashboard/cells${refresh ? '?refresh=true' : ''}`,

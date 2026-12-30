@@ -24,12 +24,13 @@ var trayTemplateIcon []byte
 
 // DesktopCallbacks returns window lifecycle callbacks bound to the running Wails app.
 type DesktopCallbacks struct {
-	OpenWall            func()
-	CloseWall           func()
-	OpenWidget          func()
-	OpenLauncher        func()
-	HideLauncher        func()
-	SetLauncherPinned   func(bool)
+	BaseURL              string
+	OpenWall             func()
+	CloseWall            func()
+	OpenWidget           func()
+	OpenLauncher         func()
+	HideLauncher         func()
+	SetLauncherPinned    func(bool)
 	SetWidgetAlwaysOnTop func(bool)
 }
 
@@ -45,13 +46,13 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	baseURL := "http://" + ln.Addr().String()
 
 	var (
-		mu            sync.Mutex
-		app           *application.App
-		widgetWin     *application.WebviewWindow
-		aotItem       *application.MenuItem
-		launcherWin   *application.WebviewWindow
-		idleTimer     *time.Timer
-		idleThreshold = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
+		mu             sync.Mutex
+		app            *application.App
+		widgetWin      *application.WebviewWindow
+		aotItem        *application.MenuItem
+		launcherWin    *application.WebviewWindow
+		idleTimer      *time.Timer
+		idleThreshold  = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
 		launcherPinned bool
 	)
 	if idleThreshold <= 0 {
@@ -369,11 +370,12 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	}
 
 	handler := buildHandler(DesktopCallbacks{
-		OpenWall:            openBrowserWall,
-		CloseWall:           closeWidget,
-		OpenWidget:          openOrFocusWidget,
-		OpenLauncher:        showLauncher,
-		HideLauncher:        hideLauncher,
+		BaseURL:      baseURL,
+		OpenWall:     openBrowserWall,
+		CloseWall:    closeWidget,
+		OpenWidget:   openOrFocusWidget,
+		OpenLauncher: showLauncher,
+		HideLauncher: hideLauncher,
 		SetLauncherPinned: func(pinned bool) {
 			mu.Lock()
 			launcherPinned = pinned

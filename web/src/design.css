@@ -598,14 +598,48 @@ svg {
 
 .ui-launcher__output {
   margin: 0;
-  max-height: 160px;
+  max-height: min(40vh, 320px);
   overflow: auto;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
-  line-height: 1.5;
+  font-family: var(--font-sans, inherit);
+  font-size: 12.5px;
+  line-height: 1.6;
   color: var(--ink-text);
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ui-launcher__output--raw {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+}
+
+.ui-launcher__result-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ui-launcher__result-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ink-text-3);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ui-launcher__result-btn:hover {
+  color: var(--ink-text);
+  background: var(--ink-3, rgba(127, 127, 127, 0.12));
 }
 
 .ui-launcher__foot {

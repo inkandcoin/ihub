@@ -35,18 +35,18 @@ func builtinSpecs(paths config.Paths, sharedCards *cards.Store) map[string]built
 		}
 		return builtinEntry{
 			manifest: Manifest{
-				ID:                  id,
-				Version:             "0.1.0",
-				Name:                name,
-				Description:         desc,
-				Icon:                icon,
-				Command:             cmd,
-				Transport:           "auto",
-				DefaultRuntime:      defRT,
-				CacheTTLSeconds:     ttl,
-				IdleTimeoutSeconds:  120,
-				APIPrefixes:         apiPrefixes,
-				Tiles:               []TileSpec{{ID: "cells", Title: tileTitle, Path: "/tile/cells"}},
+				ID:                 id,
+				Version:            "0.1.0",
+				Name:               name,
+				Description:        desc,
+				Icon:               icon,
+				Command:            cmd,
+				Transport:          "auto",
+				DefaultRuntime:     defRT,
+				CacheTTLSeconds:    ttl,
+				IdleTimeoutSeconds: 120,
+				APIPrefixes:        apiPrefixes,
+				Tiles:              []TileSpec{{ID: "cells", Title: tileTitle, Path: "/tile/cells"}},
 			},
 			newHandler: h,
 		}
@@ -116,6 +116,7 @@ func builtinSpecs(paths config.Paths, sharedCards *cards.Store) map[string]built
 		func() http.Handler { return vitals.NewHandler() },
 	)
 
+	applyBuiltinCLIs(out)
 	return out
 }
 

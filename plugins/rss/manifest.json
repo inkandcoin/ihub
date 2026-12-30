@@ -27,5 +27,72 @@
       },
       "path": "/tile/cells"
     }
-  ]
+  ],
+  "cli": {
+    "command": "rss",
+    "help": {
+      "en": "RSS subscriptions and headlines",
+      "zh-CN": "RSS 订阅与最新文章"
+    },
+    "subcommands": [
+      {
+        "name": "list",
+        "help": {
+          "en": "List subscribed feeds and status",
+          "zh-CN": "查看订阅源列表与状态"
+        },
+        "method": "GET",
+        "path": "/api/rss"
+      },
+      {
+        "name": "items",
+        "help": {
+          "en": "List recent items of a feed",
+          "zh-CN": "查看某个订阅源的最新文章"
+        },
+        "method": "GET",
+        "path": "/api/rss/items",
+        "params": [
+          {
+            "name": "feed_id",
+            "positional": true,
+            "in": "query",
+            "help": {
+              "en": "Feed id",
+              "zh-CN": "订阅源 ID"
+            }
+          },
+          {
+            "name": "limit",
+            "short": "n",
+            "type": "int",
+            "in": "query",
+            "help": {
+              "en": "Max items to return (1-20)",
+              "zh-CN": "最多返回条数（1-20）"
+            }
+          }
+        ]
+      },
+      {
+        "name": "refresh",
+        "help": {
+          "en": "Refresh one feed immediately",
+          "zh-CN": "立即刷新指定订阅源"
+        },
+        "method": "POST",
+        "path": "/api/rss/feeds/{feed_id}/refresh",
+        "params": [
+          {
+            "name": "feed_id",
+            "positional": true,
+            "help": {
+              "en": "Feed id",
+              "zh-CN": "订阅源 ID"
+            }
+          }
+        ]
+      }
+    ]
+  }
 }

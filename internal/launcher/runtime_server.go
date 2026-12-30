@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 
@@ -12,18 +13,27 @@ import (
 
 // DesktopCallbacks is a no-op hook set in headless server builds.
 type DesktopCallbacks struct {
-	OpenWall            func()
-	CloseWall           func()
-	OpenWidget          func()
-	OpenLauncher        func()
-	HideLauncher        func()
-	SetLauncherPinned   func(bool)
+	BaseURL              string
+	OpenWall             func()
+	CloseWall            func()
+	OpenWidget           func()
+	OpenLauncher         func()
+	HideLauncher         func()
+	SetLauncherPinned    func(bool)
 	SetWidgetAlwaysOnTop func(bool)
 }
 
 // RunDesktop delegates to the official Wails v3 Server Build in -tags server binaries.
 func RunDesktop(cfg config.Config, _ string, buildHandler func(cb DesktopCallbacks) http.Handler) error {
-	handler := buildHandler(DesktopCallbacks{})
+	host := cfg.Server.Host
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	port := cfg.Server.Port
+	if port <= 0 {
+		port = config.DefaultPort
+	}
+	handler := buildHandler(DesktopCallbacks{BaseURL: fmt.Sprintf("http://%s:%d", host, port)})
 	return RunServer(cfg.Server.Host, cfg.Server.Port, handler)
 }
 
