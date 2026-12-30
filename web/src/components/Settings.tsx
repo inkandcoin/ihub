@@ -1,29 +1,132 @@
-import { useEffect, useRef, useState } from 'react'
-import { ApiError, pluginConfigs, setManagementToken, settings as settingsApi, type CatalogPlugin, type PluginConfigTool, type SettingsResponse } from '../api'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  api,
+  ApiError,
+  pluginConfigs,
+  setManagementToken,
+  settings as settingsApi,
+  type CatalogPlugin,
+  type PluginConfigTool,
+  type SettingsResponse,
+} from '../api'
 import { LANGUAGES, useI18n, type Lang } from '../i18n'
 import { PANEL_SKIN_EVENT, PANEL_THEME_EVENT, SKINS, type ThemeMode, type ThemeSkin } from '../panelPrefs'
+import { Icon, type IconName } from './icons/Icon'
+import { ToolIcon } from './icons/ToolIcon'
+import '../settings.css'
 
 interface SettingsProps {
   onBack?: () => void
 }
 
+type SettingsTab = 'general' | 'plugins' | 'system'
+type PluginsSubTab = 'installed' | 'catalog' | 'install'
+type PluginFilter = 'all' | 'running' | 'inprocess' | 'disabled' | 'external'
+type ToastTone = 'ok' | 'error'
+
+interface HealthInfo {
+  version: string
+  mode: string
+  locale: string
+  plugins_total: number
+  plugins_running: number
+}
+
 const SKIN_LABELS: Record<ThemeSkin, { en: string; zh: string }> = {
-  ihub: { en: 'ihub (Default)', zh: 'ihub（默认）' },
-  moss: { en: 'Moss', zh: '苔绿 Moss' },
-  cyber: { en: 'Cyber', zh: '赛博 Cyber' },
-  sublucis: { en: 'Sublucis', zh: '潜影 Sublucis' },
-  vermilion: { en: 'Vermilion', zh: '朱砂 Vermilion' },
+  ihub: { en: 'ihub', zh: 'ihub 默认' },
+  moss: { en: 'Moss', zh: '苔绿' },
+  cyber: { en: 'Cyber', zh: '赛博' },
+  sublucis: { en: 'Sublucis', zh: '潜影' },
+  vermilion: { en: 'Vermilion', zh: '朱砂' },
+}
+
+function ModalDialog({
+  open,
+  title,
+  icon,
+  small = false,
+  onClose,
+  children,
+  footer,
+}: {
+  open: boolean
+  title: string
+  icon: IconName
+  small?: boolean
+  onClose: () => void
+  children: ReactNode
+  footer: ReactNode
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+  return (
+    <div
+      className="st-modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose()
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`st-modal${small ? ' st-modal--sm' : ''}`}
+      >
+        <div className="st-modal__head">
+          <Icon name={icon} size={16} />
+          <h3 className="st-modal__title">{title}</h3>
+          <button
+            type="button"
+            className="st-icon-btn"
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+        <div className="st-modal__body">{children}</div>
+        <div className="st-modal__foot">{footer}</div>
+      </div>
+    </div>
+  )
 }
 
 export default function Settings({ onBack }: SettingsProps) {
   const { lang, setLang } = useI18n()
   const zh = lang === 'zh-CN'
 
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general')
+  const [pluginsSubTab, setPluginsSubTab] = useState<PluginsSubTab>('installed')
+  const [pluginFilter, setPluginFilter] = useState<PluginFilter>('all')
+  const [pluginQuery, setPluginQuery] = useState('')
+
   const [data, setData] = useState<SettingsResponse | null>(null)
+  const [health, setHealth] = useState<HealthInfo | null>(null)
   const [plugins, setPlugins] = useState<PluginConfigTool[]>([])
+  const [toolIcons, setToolIcons] = useState<Record<string, string>>({})
+  const [pluginsLoading, setPluginsLoading] = useState(false)
+
   const [hotkey, setHotkey] = useState('Option+Shift+Space')
+  const [savedHotkey, setSavedHotkey] = useState('Option+Shift+Space')
   const [idleSecs, setIdleSecs] = useState(180)
-  const [toast, setToast] = useState('')
+  const [savedIdleSecs, setSavedIdleSecs] = useState(180)
+  const [savingLauncher, setSavingLauncher] = useState(false)
+
+  const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
   const [installSource, setInstallSource] = useState('')
   const [installSubdir, setInstallSubdir] = useState('')
   const [installForce, setInstallForce] = useState(false)
@@ -39,23 +142,28 @@ export default function Settings({ onBack }: SettingsProps) {
   const retryAfterTokenRef = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
-    void (async () => {
-      try {
-        const [s, p] = await Promise.all([settingsApi.get(), pluginConfigs.list()])
-        setData(s)
-        setPlugins(p.plugins ?? [])
-        void loadCatalog()
-        setHotkey(s.config.launcher.hotkey || 'Option+Shift+Space')
-        setIdleSecs(s.config.launcher.idle_destroy_seconds || 180)
-      } catch {
-        /* ignore */
-      }
-    })()
-  }, [lang])
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
-  const notify = (msg: string) => {
-    setToast(msg)
-    window.setTimeout(() => setToast(''), 5000)
+  const notify = (msg: string, tone: ToastTone = 'ok') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setToast({ msg, tone })
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null)
+      toastTimerRef.current = null
+    }, 4200)
+  }
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedKey(key)
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800)
+    } catch {
+      notify(zh ? '复制失败，请手动选中复制' : 'Copy failed — please copy manually', 'error')
+    }
   }
 
   const loadCatalog = async () => {
@@ -70,6 +178,57 @@ export default function Settings({ onBack }: SettingsProps) {
     }
   }
 
+  const refreshPlugins = async () => {
+    setPluginsLoading(true)
+    try {
+      const [p, t] = await Promise.all([pluginConfigs.list(), api.tools().catch(() => null)])
+      setPlugins(p.plugins ?? [])
+      if (t?.tools) {
+        const map: Record<string, string> = {}
+        for (const item of t.tools) {
+          if (item.icon) map[item.id] = item.icon
+        }
+        setToolIcons(map)
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setPluginsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [s, p, t, h] = await Promise.all([
+          settingsApi.get(),
+          pluginConfigs.list(),
+          api.tools().catch(() => null),
+          api.health().catch(() => null),
+        ])
+        setData(s)
+        setPlugins(p.plugins ?? [])
+        if (h) setHealth(h)
+        if (t?.tools) {
+          const map: Record<string, string> = {}
+          for (const item of t.tools) {
+            if (item.icon) map[item.id] = item.icon
+          }
+          setToolIcons(map)
+        }
+        const hk = s.config.launcher.hotkey || 'Option+Shift+Space'
+        const idle = s.config.launcher.idle_destroy_seconds || 180
+        setHotkey(hk)
+        setSavedHotkey(hk)
+        setIdleSecs(idle)
+        setSavedIdleSecs(idle)
+        void loadCatalog()
+      } catch {
+        /* ignore */
+      }
+    })()
+  }, [lang])
+
   const openCatalogInstall = (c: CatalogPlugin) => {
     setInstallSource(c.ref ? `${c.repo}@${c.ref}` : c.repo)
     setInstallSubdir(c.subdir ?? '')
@@ -77,11 +236,6 @@ export default function Settings({ onBack }: SettingsProps) {
     setInstallMode('auto')
     setInstallAck(false)
     setConfirmInstallOpen(true)
-  }
-
-  const refreshPlugins = async () => {
-    const p = await pluginConfigs.list()
-    setPlugins(p.plugins ?? [])
   }
 
   const runMgmt = async (fn: () => Promise<void>, retry?: () => Promise<void>) => {
@@ -95,7 +249,7 @@ export default function Settings({ onBack }: SettingsProps) {
         setTokenModalOpen(true)
         return
       }
-      notify(err instanceof Error ? err.message : String(err))
+      notify(err instanceof Error ? err.message : String(err), 'error')
     } finally {
       setActionBusy(false)
     }
@@ -108,7 +262,11 @@ export default function Settings({ onBack }: SettingsProps) {
     setTokenModalOpen(false)
     const retry = retryAfterTokenRef.current
     retryAfterTokenRef.current = null
-    if (retry) await runMgmt(retry)
+    if (retry) {
+      await runMgmt(retry)
+    } else {
+      notify(zh ? '管理令牌已保存到当前会话' : 'Management token saved for this session')
+    }
   }
 
   const sourceKindLabel = (src: string) => {
@@ -132,16 +290,20 @@ export default function Settings({ onBack }: SettingsProps) {
     const force = installForce
     setConfirmInstallOpen(false)
     setInstallAck(false)
-    await runMgmt(
-      async () => {
-        const res = await pluginConfigs.install({ source: src, subdir: subdir || undefined, force, confirmed: true, mode: installMode })
-        notify(res.message || (zh ? `已安装插件 ${res.plugin.id}` : `Installed ${res.plugin.id}`))
-        setInstallSource('')
-        setInstallSubdir('')
-        await refreshPlugins()
-        void loadCatalog()
-      },
-    )
+    await runMgmt(async () => {
+      const res = await pluginConfigs.install({
+        source: src,
+        subdir: subdir || undefined,
+        force,
+        confirmed: true,
+        mode: installMode,
+      })
+      notify(res.message || (zh ? `已安装插件 ${res.plugin.id}` : `Installed ${res.plugin.id}`))
+      setInstallSource('')
+      setInstallSubdir('')
+      await refreshPlugins()
+      void loadCatalog()
+    })
   }
 
   const handleToggleEnabled = async (p: PluginConfigTool) => {
@@ -149,7 +311,7 @@ export default function Settings({ onBack }: SettingsProps) {
     await runMgmt(async () => {
       await pluginConfigs.setEnabled(p.id, next)
       await refreshPlugins()
-      notify(zh ? `插件 ${p.name} 已${next ? '启用' : '停用'}` : `Plugin ${p.name} ${next ? 'enabled' : 'disabled'}`)
+      notify(zh ? `插件「${p.name}」已${next ? '启用' : '停用'}` : `${p.name} ${next ? 'enabled' : 'disabled'}`)
     })
   }
 
@@ -168,553 +330,1093 @@ export default function Settings({ onBack }: SettingsProps) {
   const changeRuntime = async (id: string, mode: string) => {
     try {
       await settingsApi.set('plugin_runtime', { id, mode })
-      const p = await pluginConfigs.list()
-      setPlugins(p.plugins ?? [])
+      await refreshPlugins()
       notify(
         zh
           ? `已切换为${mode === 'inprocess' ? '进程内运行' : '独立进程运行'}，立即生效`
-          : `Switched to ${mode === 'inprocess' ? 'in-process' : 'subprocess'} mode (effective immediately)`,
+          : `Switched to ${mode === 'inprocess' ? 'in-process' : 'subprocess'} mode`,
       )
     } catch (err) {
-      notify(err instanceof Error ? err.message : String(err))
+      notify(err instanceof Error ? err.message : String(err), 'error')
     }
   }
 
   const handleLang = async (next: Lang) => {
+    if (next === lang) return
     setLang(next)
-    await settingsApi.set('ui_language', next)
-    notify(next === 'zh-CN' ? '语言已保存到 ihub.yaml（注释已保留）' : 'Language saved to ihub.yaml (comments preserved)')
+    try {
+      await settingsApi.set('ui_language', next)
+      notify(next === 'zh-CN' ? '界面语言已保存' : 'Language saved')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    }
   }
 
   const handleTheme = async (next: ThemeMode) => {
+    if (next === activeTheme) return
     window.dispatchEvent(new CustomEvent(PANEL_THEME_EVENT, { detail: next }))
-    await settingsApi.set('theme', next)
     setData((prev) => (prev ? { ...prev, config: { ...prev.config, wall: { ...prev.config.wall, theme: next } } } : prev))
-    notify(zh ? '主题已保存' : 'Theme saved')
+    try {
+      await settingsApi.set('theme', next)
+      notify(zh ? '外观模式已保存' : 'Appearance saved')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    }
   }
 
   const handleSkin = async (next: ThemeSkin) => {
+    if (next === activeSkin) return
     window.dispatchEvent(new CustomEvent(PANEL_SKIN_EVENT, { detail: next }))
-    await settingsApi.set('skin', next)
     setData((prev) => (prev ? { ...prev, config: { ...prev.config, wall: { ...prev.config.wall, skin: next } } } : prev))
-    notify(zh ? '皮肤已保存' : 'Skin saved')
+    try {
+      await settingsApi.set('skin', next)
+      notify(zh ? '配色皮肤已保存' : 'Skin saved')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    }
   }
 
+  const isLauncherDirty =
+    hotkey.trim() !== savedHotkey.trim() || Math.max(15, Number(idleSecs) || 180) !== savedIdleSecs
+
   const handleSaveLauncher = async () => {
-    await settingsApi.patch({
-      'hotkeys.toggle_panel': hotkey.trim(),
-      'launcher.idle_destroy_seconds': Math.max(15, Number(idleSecs) || 180),
-    })
-    notify(zh ? '启动器配置已保存到 ihub.yaml' : 'Launcher config saved to ihub.yaml')
+    const nextHotkey = hotkey.trim()
+    const nextIdle = Math.max(15, Number(idleSecs) || 180)
+    setSavingLauncher(true)
+    try {
+      await settingsApi.patch({
+        'hotkeys.toggle_panel': nextHotkey,
+        'launcher.idle_destroy_seconds': nextIdle,
+      })
+      setSavedHotkey(nextHotkey)
+      setSavedIdleSecs(nextIdle)
+      setIdleSecs(nextIdle)
+      notify(zh ? '启动器配置已保存到 ihub.yaml' : 'Launcher config saved to ihub.yaml')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err), 'error')
+    } finally {
+      setSavingLauncher(false)
+    }
   }
 
   const activeTheme = data?.config.wall.theme ?? 'dark'
   const activeSkin = data?.config.wall.skin ?? 'ihub'
+  const configPath = data?.path ?? '~/.ihub/ihub.yaml'
+  const isolationMode = data?.config.plugins.panel_isolation ?? 'subdomain'
+
+  const pluginCounts = useMemo(() => {
+    let running = 0
+    let inprocess = 0
+    let disabled = 0
+    let external = 0
+    for (const p of plugins) {
+      if (!p.enabled) disabled++
+      else if (p.inprocess_only || p.runtime === 'inprocess') inprocess++
+      else if (p.running) running++
+      if (p.installed_external) external++
+    }
+    return { all: plugins.length, running, inprocess, disabled, external }
+  }, [plugins])
+
+  const filteredPlugins = useMemo(() => {
+    const q = pluginQuery.trim().toLowerCase()
+    return plugins.filter((p) => {
+      if (pluginFilter === 'running' && (!p.enabled || p.inprocess_only || p.runtime === 'inprocess' || !p.running)) return false
+      if (pluginFilter === 'inprocess' && (!p.enabled || (!p.inprocess_only && p.runtime !== 'inprocess'))) return false
+      if (pluginFilter === 'disabled' && p.enabled) return false
+      if (pluginFilter === 'external' && !p.installed_external) return false
+      if (q && !`${p.name} ${p.id} ${p.description ?? ''}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [plugins, pluginFilter, pluginQuery])
+
+  const filteredCatalog = useMemo(() => {
+    const q = pluginQuery.trim().toLowerCase()
+    if (!q) return catalog
+    return catalog.filter((c) => `${c.name} ${c.id} ${c.description ?? ''} ${c.repo ?? ''}`.toLowerCase().includes(q))
+  }, [catalog, pluginQuery])
+
+  const renderStatusBadge = (p: PluginConfigTool) => {
+    if (!p.enabled) {
+      return (
+        <span className="ui-badge">
+          <span className="ui-dot ui-dot--idle" />
+          {zh ? '已停用' : 'Disabled'}
+        </span>
+      )
+    }
+    if (p.inprocess_only || p.runtime === 'inprocess') {
+      return (
+        <span className="ui-badge ui-badge--identity">
+          <span className="ui-dot ui-dot--ok" />
+          {zh ? '进程内' : 'In-process'}
+        </span>
+      )
+    }
+    if (p.running) {
+      return (
+        <span className="ui-badge ui-badge--ok">
+          <span className="ui-dot ui-dot--ok" />
+          {zh ? '运行中' : 'Running'}
+        </span>
+      )
+    }
+    return (
+      <span className="ui-badge">
+        <span className="ui-dot ui-dot--idle" />
+        {zh ? '休眠' : 'Idle'}
+      </span>
+    )
+  }
+
+  const navItems: { id: SettingsTab; label: string; icon: IconName; count?: number }[] = [
+    { id: 'general', label: zh ? '常规' : 'General', icon: 'palette' },
+    { id: 'plugins', label: zh ? '插件' : 'Plugins', icon: 'plugin', count: plugins.length },
+    { id: 'system', label: zh ? '系统与安全' : 'System', icon: 'shield' },
+  ]
+
+  const filterChips: { id: PluginFilter; label: string; count: number }[] = [
+    { id: 'all', label: zh ? '全部' : 'All', count: pluginCounts.all },
+    { id: 'running', label: zh ? '运行中' : 'Running', count: pluginCounts.running },
+    { id: 'inprocess', label: zh ? '进程内' : 'In-process', count: pluginCounts.inprocess },
+    { id: 'external', label: zh ? '外部安装' : 'External', count: pluginCounts.external },
+    { id: 'disabled', label: zh ? '已停用' : 'Disabled', count: pluginCounts.disabled },
+  ]
 
   return (
-    <div className="mx-auto max-w-3xl p-6 space-y-6" style={{ color: 'var(--ink-text)' }}>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">{zh ? '设置' : 'Settings'}</h1>
-          <p className="text-xs mt-1" style={{ color: 'var(--ink-text-3)' }}>
-            {zh ? '配置文件：' : 'Config file: '}
-            <code>{data?.path ?? '~/.ihub/ihub.yaml'}</code>
-          </p>
-        </div>
-        {onBack && (
+    <div className="st-shell">
+      {/* Left sub-navigation rail */}
+      <nav className="st-nav" aria-label={zh ? '设置分类' : 'Settings sections'}>
+        <div className="st-nav__group">{zh ? '偏好设置' : 'Preferences'}</div>
+        {navItems.map((item) => (
           <button
+            key={item.id}
             type="button"
-            onClick={onBack}
-            className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-            style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
+            onClick={() => setActiveTab(item.id)}
+            aria-current={activeTab === item.id ? 'page' : undefined}
+            className={`st-nav__item${activeTab === item.id ? ' is-active' : ''}`}
           >
-            {zh ? '返回信息墙' : 'Back to Wall'}
+            <Icon name={item.icon} size={15} />
+            <span className="st-nav__label">{item.label}</span>
+            {typeof item.count === 'number' && <span className="st-nav__count">{item.count}</span>}
           </button>
+        ))}
+
+        <div className="st-nav__sep" />
+
+        {onBack && (
+          <button type="button" onClick={onBack} className="st-nav__item">
+            <Icon name="chevronLeft" size={15} />
+            <span className="st-nav__label">{zh ? '返回信息墙' : 'Back to Wall'}</span>
+          </button>
+        )}
+
+        <div className="st-nav__meta">
+          <span className="ui-meta ui-mono truncate" title={configPath}>
+            ihub {health?.version ? `v${health.version}` : ''}
+          </span>
+          <span className="ui-meta truncate" title={configPath}>
+            {configPath}
+          </span>
+        </div>
+      </nav>
+
+      {/* Main settings canvas */}
+      <div className="st-content">
+        {/* ── Tab: General & Appearance ─────────────────────────── */}
+        {activeTab === 'general' && (
+          <>
+            <header className="st-header">
+              <div>
+                <h2 className="st-header__title">{zh ? '常规与外观' : 'General & Appearance'}</h2>
+                <p className="st-header__desc">
+                  {zh ? '所有修改自动写入 ihub.yaml，并完整保留你的注释与键顺序。' : 'Changes are saved to ihub.yaml while preserving comments and key order.'}
+                </p>
+              </div>
+            </header>
+
+            <section className="st-card">
+              <div className="st-card__head">
+                <h3 className="st-card__title">
+                  <Icon name="palette" size={14} />
+                  {zh ? '语言与外观' : 'Language & Appearance'}
+                </h3>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '界面语言' : 'Interface Language'}</span>
+                  <p className="st-row__desc">{zh ? '应用于桌面端、启动器及所有内置面板。' : 'Applied across desktop, launcher, and built-in panels.'}</p>
+                </div>
+                <div className="st-row__ctrl">
+                  <div className="ui-segmented" role="group" aria-label={zh ? '界面语言' : 'Interface Language'}>
+                    {LANGUAGES.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={lang === item.id}
+                        onClick={() => void handleLang(item.id)}
+                        className="ui-segmented__item"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '亮暗模式' : 'Theme Mode'}</span>
+                  <p className="st-row__desc">{zh ? '与配色皮肤正交组合，共 10 套视觉方案。' : 'Combines orthogonally with all 5 skins (10 presets).'}</p>
+                </div>
+                <div className="st-row__ctrl">
+                  <div className="ui-segmented" role="group" aria-label={zh ? '亮暗模式' : 'Theme Mode'}>
+                    {(['dark', 'light'] as ThemeMode[]).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={activeTheme === mode}
+                        onClick={() => void handleTheme(mode)}
+                        className="ui-segmented__item"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      >
+                        <Icon name={mode === 'dark' ? 'moon' : 'sun'} size={13} />
+                        {mode === 'dark' ? (zh ? '深色' : 'Dark') : (zh ? '浅色' : 'Light')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-row st-row--stack">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '配色皮肤' : 'Color Skin'}</span>
+                  <p className="st-row__desc">{zh ? '同时控制强调色、圆角几何与底色温润度。' : 'Adjusts accent palette, corner geometry, and surface warmth.'}</p>
+                </div>
+                <div className="st-skins" role="radiogroup" aria-label={zh ? '配色皮肤' : 'Color Skin'}>
+                  {SKINS.map((sk) => {
+                    const selected = activeSkin === sk
+                    return (
+                      <button
+                        key={sk}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => void handleSkin(sk)}
+                        className={`st-skin${selected ? ' is-active' : ''}`}
+                      >
+                        {selected && (
+                          <span className="st-skin__check" aria-hidden="true">
+                            <Icon name="check" size={10} strokeWidth={2.5} />
+                          </span>
+                        )}
+                        <span data-skin-swatch={sk} className="st-skin__swatch" aria-hidden="true" />
+                        <span className="st-skin__name">{zh ? SKIN_LABELS[sk].zh : SKIN_LABELS[sk].en}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </section>
+
+            <section className="st-card">
+              <div className="st-card__head">
+                <h3 className="st-card__title">
+                  <Icon name="keyboard" size={14} />
+                  {zh ? '启动器与低内存回收' : 'Launcher & Memory Lifecycle'}
+                </h3>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <label htmlFor="st-hotkey" className="st-row__label">
+                    {zh ? '全局快捷键' : 'Global Hotkey'}
+                  </label>
+                  <p className="st-row__desc">
+                    {zh ? '随时唤起或隐藏桌面启动器面板（重启应用生效）。' : 'Toggle the floating launcher from anywhere (restart to apply).'}
+                  </p>
+                </div>
+                <div className="st-row__ctrl">
+                  <input
+                    id="st-hotkey"
+                    value={hotkey}
+                    onChange={(e) => setHotkey(e.target.value)}
+                    className="ui-input ui-mono"
+                    style={{ width: 210 }}
+                    placeholder="Option+Shift+Space"
+                  />
+                </div>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <label htmlFor="st-idle" className="st-row__label">
+                    {zh ? '空闲自动销毁' : 'Idle Auto-Destroy'}
+                  </label>
+                  <p className="st-row__desc">
+                    {zh ? '隐藏后快速复用，超时销毁 WebView 回到零常驻内存（最低 15 秒）。' : 'Keeps panel warm briefly for instant reopen, then destroys WebView (min 15s).'}
+                  </p>
+                </div>
+                <div className="st-row__ctrl">
+                  <div className="st-input-group">
+                    <input
+                      id="st-idle"
+                      type="number"
+                      min={15}
+                      value={idleSecs}
+                      onChange={(e) => setIdleSecs(Number(e.target.value))}
+                      className="ui-input ui-mono"
+                    />
+                    <span className="st-input-group__unit">{zh ? '秒' : 'sec'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-card__foot">
+                <span className="ui-meta" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span className={`ui-dot ${isLauncherDirty ? 'ui-dot--warn' : 'ui-dot--ok'}`} />
+                  {isLauncherDirty
+                    ? (zh ? '有未保存的更改' : 'Unsaved changes')
+                    : (zh ? '与配置同步' : 'Synced with config')}
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {isLauncherDirty && (
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn--ghost"
+                      onClick={() => {
+                        setHotkey(savedHotkey)
+                        setIdleSecs(savedIdleSecs)
+                      }}
+                    >
+                      {zh ? '撤销' : 'Reset'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--primary"
+                    disabled={!isLauncherDirty || savingLauncher}
+                    onClick={() => void handleSaveLauncher()}
+                  >
+                    {savingLauncher ? (zh ? '保存中…' : 'Saving…') : (zh ? '保存更改' : 'Save Changes')}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* ── Tab: Plugins ──────────────────────────────────────── */}
+        {activeTab === 'plugins' && (
+          <>
+            <header className="st-header">
+              <div>
+                <h2 className="st-header__title">{zh ? '插件管理' : 'Plugins'}</h2>
+                <p className="st-header__desc">
+                  {zh
+                    ? `共 ${plugins.length} 个已装插件 · ${pluginCounts.running} 个独立进程运行中 · ${pluginCounts.inprocess} 个进程内零开销。`
+                    : `${plugins.length} installed · ${pluginCounts.running} subprocesses active · ${pluginCounts.inprocess} in-process.`}
+                </p>
+              </div>
+            </header>
+
+            <div className="st-toolbar">
+              <div className="ui-segmented" role="tablist" aria-label={zh ? '插件视图' : 'Plugin views'}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pluginsSubTab === 'installed'}
+                  aria-pressed={pluginsSubTab === 'installed'}
+                  className="ui-segmented__item"
+                  onClick={() => setPluginsSubTab('installed')}
+                >
+                  {zh ? `已安装 (${plugins.length})` : `Installed (${plugins.length})`}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pluginsSubTab === 'catalog'}
+                  aria-pressed={pluginsSubTab === 'catalog'}
+                  className="ui-segmented__item"
+                  onClick={() => setPluginsSubTab('catalog')}
+                >
+                  {zh ? `插件目录 (${catalog.length})` : `Catalog (${catalog.length})`}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={pluginsSubTab === 'install'}
+                  aria-pressed={pluginsSubTab === 'install'}
+                  className="ui-segmented__item"
+                  onClick={() => setPluginsSubTab('install')}
+                >
+                  {zh ? '手动安装' : 'Install'}
+                </button>
+              </div>
+
+              {pluginsSubTab !== 'install' && (
+                <div className="st-search">
+                  <Icon name="search" size={14} className="st-search__icon" />
+                  <input
+                    value={pluginQuery}
+                    onChange={(e) => setPluginQuery(e.target.value)}
+                    placeholder={zh ? '搜索插件名称或 ID…' : 'Search plugins…'}
+                    aria-label={zh ? '搜索插件' : 'Search plugins'}
+                    className="ui-input"
+                  />
+                  {pluginQuery && (
+                    <button
+                      type="button"
+                      className="st-search__clear"
+                      onClick={() => setPluginQuery('')}
+                      aria-label={zh ? '清空搜索' : 'Clear search'}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {pluginsSubTab === 'installed' && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                  <div className="st-filters">
+                    {filterChips.map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setPluginFilter(chip.id)}
+                        className={`st-pill${pluginFilter === chip.id ? ' is-active' : ''}`}
+                      >
+                        <span>{chip.label}</span>
+                        <span className="st-pill__n">{chip.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--ghost ui-btn--sm"
+                    disabled={pluginsLoading}
+                    onClick={() => void refreshPlugins()}
+                  >
+                    <Icon name="refresh" size={13} className={pluginsLoading ? 'st-spin' : undefined} />
+                    {zh ? '刷新' : 'Refresh'}
+                  </button>
+                </div>
+
+                <div className="st-card">
+                  {filteredPlugins.length === 0 ? (
+                    <div className="st-empty">
+                      <Icon name="plugin" size={20} />
+                      <span>{zh ? '没有匹配的插件' : 'No matching plugins'}</span>
+                      {(pluginQuery || pluginFilter !== 'all') && (
+                        <button
+                          type="button"
+                          className="ui-btn ui-btn--sm"
+                          onClick={() => {
+                            setPluginQuery('')
+                            setPluginFilter('all')
+                          }}
+                        >
+                          {zh ? '清除筛选' : 'Clear filters'}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    filteredPlugins.map((p) => (
+                      <div key={p.id} className={`st-plugin-row${!p.enabled ? ' is-disabled' : ''}`}>
+                        <span className="st-plugin-icon">
+                          <ToolIcon icon={toolIcons[p.id]} fallback="plugin" size={16} />
+                        </span>
+
+                        <div className="st-plugin-main">
+                          <div className="st-plugin-title">
+                            <span className="st-plugin-name">{p.name}</span>
+                            {renderStatusBadge(p)}
+                          </div>
+                          <div className="st-plugin-meta">
+                            <span className="ui-mono">{p.id}</span>
+                            <span>·</span>
+                            <span className="ui-mono">v{p.version ?? '0.1.0'}</span>
+                            {p.installed_external && (
+                              <>
+                                <span>·</span>
+                                <span>{zh ? '外部' : 'external'}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="st-plugin-actions">
+                          {p.can_inprocess && !p.inprocess_only && (
+                            <div
+                              className="ui-segmented st-runtime-seg"
+                              role="group"
+                              aria-label={zh ? `${p.name} 运行方式` : `${p.name} runtime mode`}
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={(p.runtime ?? 'process') === 'inprocess'}
+                                disabled={!p.enabled || actionBusy}
+                                title={zh ? '进程内（0 子进程，零 IPC 开销）' : 'In-process (0 subprocesses, no IPC overhead)'}
+                                onClick={() => {
+                                  if ((p.runtime ?? 'process') !== 'inprocess') void changeRuntime(p.id, 'inprocess')
+                                }}
+                                className="ui-segmented__item"
+                              >
+                                {zh ? '进程内' : 'In-process'}
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={(p.runtime ?? 'process') === 'process'}
+                                disabled={!p.enabled || actionBusy}
+                                title={zh ? '独立进程（隔离运行，空闲自动回收）' : 'Subprocess (isolated, auto-reaped when idle)'}
+                                onClick={() => {
+                                  if ((p.runtime ?? 'process') !== 'process') void changeRuntime(p.id, 'process')
+                                }}
+                                className="ui-segmented__item"
+                              >
+                                {zh ? '独立进程' : 'Subprocess'}
+                              </button>
+                            </div>
+                          )}
+
+                          <span className="st-plugin-slot">
+                            {p.has_panel && p.panel_url && p.enabled && (
+                              <a
+                                href={p.panel_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="st-icon-btn"
+                                title={zh ? '打开独立面板' : 'Open panel'}
+                                aria-label={zh ? `打开 ${p.name} 面板` : `Open ${p.name} panel`}
+                              >
+                                <Icon name="arrowUpRight" size={14} />
+                              </a>
+                            )}
+                          </span>
+
+                          {!p.inprocess_only && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={p.enabled}
+                              aria-label={p.enabled ? (zh ? `停用 ${p.name}` : `Disable ${p.name}`) : (zh ? `启用 ${p.name}` : `Enable ${p.name}`)}
+                              title={p.enabled ? (zh ? '停用插件' : 'Disable plugin') : (zh ? '启用插件' : 'Enable plugin')}
+                              disabled={actionBusy}
+                              onClick={() => void handleToggleEnabled(p)}
+                              className="st-switch"
+                            >
+                              <span className="st-switch__thumb" />
+                            </button>
+                          )}
+
+                          <span className="st-plugin-slot">
+                            {p.installed_external && (
+                              <button
+                                type="button"
+                                className="st-icon-btn st-icon-btn--danger"
+                                title={zh ? '卸载插件' : 'Remove plugin'}
+                                aria-label={zh ? `卸载 ${p.name}` : `Remove ${p.name}`}
+                                disabled={actionBusy}
+                                onClick={() => setRemoveTarget(p)}
+                              >
+                                <Icon name="trash" size={14} />
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
+            {pluginsSubTab === 'catalog' && (
+              <>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                  <span className="ui-meta">
+                    {zh ? '来源：ihub-plugins 官方索引，优先下载预编译 Release 包。' : 'Source: ihub-plugins registry (prebuilt Release bundles preferred).'}
+                  </span>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--sm"
+                    onClick={() => void loadCatalog()}
+                    disabled={catalogLoading}
+                  >
+                    <Icon name="refresh" size={13} className={catalogLoading ? 'st-spin' : undefined} />
+                    {catalogLoading ? (zh ? '刷新中…' : 'Loading…') : (zh ? '刷新目录' : 'Refresh')}
+                  </button>
+                </div>
+
+                {filteredCatalog.length === 0 ? (
+                  <div className="st-card">
+                    <div className="st-empty">
+                      <Icon name="globe" size={20} />
+                      <span>
+                        {catalogLoading
+                          ? (zh ? '正在加载插件目录…' : 'Loading catalog…')
+                          : (zh ? '暂无匹配的目录项（离线时可稍后刷新）' : 'No matching catalog entries (try refreshing when online).')}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="st-catalog-grid">
+                    {filteredCatalog.map((c) => (
+                      <article key={c.id} className="st-catalog-card">
+                        <div className="st-catalog-card__head">
+                          <span className="st-plugin-icon">
+                            <ToolIcon icon={toolIcons[c.id]} fallback="plugin" size={16} />
+                          </span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                              <span className="st-plugin-name">{c.name}</span>
+                              {c.builtin ? (
+                                <span className="ui-badge ui-badge--identity">{zh ? '内置' : 'Built-in'}</span>
+                              ) : c.installed ? (
+                                <span className="ui-badge ui-badge--ok">v{c.installed_version || c.version}</span>
+                              ) : (
+                                <span className="ui-badge">{zh ? '可安装' : 'Available'}</span>
+                              )}
+                            </div>
+                            <div className="ui-meta ui-mono truncate" style={{ marginTop: 2 }}>
+                              {c.id}
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="st-catalog-card__desc">{c.description}</p>
+
+                        <div className="st-catalog-card__foot">
+                          <span className="ui-meta ui-mono truncate" title={c.repo}>
+                            {c.repo}
+                          </span>
+                          {!c.builtin && (
+                            <button
+                              type="button"
+                              onClick={() => openCatalogInstall(c)}
+                              disabled={actionBusy}
+                              className={`ui-btn ui-btn--sm${c.installed ? '' : ' ui-btn--primary'}`}
+                            >
+                              {c.installed ? (zh ? '重装 / 更新' : 'Update') : (zh ? '安装' : 'Install')}
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {pluginsSubTab === 'install' && (
+              <>
+                <section className="st-card">
+                  <div className="st-card__head">
+                    <h3 className="st-card__title">
+                      <Icon name="plus" size={14} />
+                      {zh ? '从仓库或本地目录安装' : 'Install from repository or local bundle'}
+                    </h3>
+                  </div>
+
+                  <div className="st-row st-row--stack">
+                    <label htmlFor="st-src" className="st-row__label">
+                      {zh ? '插件来源' : 'Plugin source'}
+                    </label>
+                    <input
+                      id="st-src"
+                      value={installSource}
+                      onChange={(e) => setInstallSource(e.target.value)}
+                      placeholder={zh ? '例如 owner/repo、git 地址或本机已构建目录' : 'e.g. owner/repo, git URL, or local bundle path'}
+                      className="ui-input ui-mono"
+                    />
+                  </div>
+
+                  <div className="st-row">
+                    <div className="st-row__info">
+                      <label htmlFor="st-subdir" className="st-row__label">
+                        {zh ? '子目录（可选）' : 'Subdirectory (optional)'}
+                      </label>
+                      <p className="st-row__desc">{zh ? '仅当插件位于 monorepo 子路径时填写。' : 'Only needed for plugins inside a monorepo.'}</p>
+                    </div>
+                    <div className="st-row__ctrl">
+                      <input
+                        id="st-subdir"
+                        value={installSubdir}
+                        onChange={(e) => setInstallSubdir(e.target.value)}
+                        placeholder="plugins/foo"
+                        className="ui-input ui-mono"
+                        style={{ width: 200 }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="st-row">
+                    <div className="st-row__info">
+                      <span className="st-row__label">{zh ? '安装方式' : 'Install method'}</span>
+                      <p className="st-row__desc">{zh ? '默认优先下载匹配的预编译 Release 包。' : 'Defaults to prebuilt Release bundle with git fallback.'}</p>
+                    </div>
+                    <div className="st-row__ctrl">
+                      <select
+                        aria-label={zh ? '安装方式' : 'Install method'}
+                        value={installMode}
+                        onChange={(e) => setInstallMode(e.target.value as 'auto' | 'release' | 'git')}
+                        className="st-select"
+                      >
+                        <option value="auto">{zh ? '自动（推荐）' : 'Auto (recommended)'}</option>
+                        <option value="release">{zh ? '仅预编译包' : 'Release only'}</option>
+                        <option value="git">{zh ? '仅 Git 源码' : 'Git clone only'}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="st-row">
+                    <div className="st-row__info">
+                      <span className="st-row__label">{zh ? '覆盖已存在插件' : 'Overwrite existing'}</span>
+                      <p className="st-row__desc">{zh ? '允许替换同 ID 的已安装版本（等同 --force）。' : 'Replace an already installed plugin with the same ID (--force).'}</p>
+                    </div>
+                    <div className="st-row__ctrl">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={installForce}
+                        aria-label={zh ? '覆盖已存在的同名插件' : 'Overwrite existing plugin'}
+                        onClick={() => setInstallForce((v) => !v)}
+                        className="st-switch"
+                      >
+                        <span className="st-switch__thumb" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="st-card__foot">
+                    <span className="ui-meta">{zh ? '下一步会弹出来源确认框。' : 'Next step opens a confirmation dialog.'}</span>
+                    <button
+                      type="button"
+                      disabled={!installSource.trim() || actionBusy}
+                      onClick={() => {
+                        setInstallAck(false)
+                        setConfirmInstallOpen(true)
+                      }}
+                      className="ui-btn ui-btn--primary"
+                    >
+                      {zh ? '继续安装…' : 'Continue…'}
+                    </button>
+                  </div>
+                </section>
+
+                <div className="ui-notice">
+                  <Icon name="info" size={16} className="ui-notice__icon" />
+                  <div className="ui-notice__body">
+                    <div className="ui-notice__title">{zh ? '安全提示' : 'Security note'}</div>
+                    <div>
+                      {zh
+                        ? '纯 Go 插件仓库请优先通过预编译 Release 包安装，或直接指定包含 manifest.json 与二进制的本地目录。第三方插件将在你的用户权限下执行。'
+                        : 'For pure-Go plugins, prefer prebuilt Release bundles or a built local directory containing manifest.json and its binary. Third-party plugins run under your user account.'}
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* ── Tab: System & Security ────────────────────────────── */}
+        {activeTab === 'system' && (
+          <>
+            <header className="st-header">
+              <div>
+                <h2 className="st-header__title">{zh ? '系统与安全' : 'System & Security'}</h2>
+                <p className="st-header__desc">
+                  {zh ? '查看运行态概况、主配置文件路径与远程管理令牌配对方式。' : 'Runtime summary, config file location, and management token pairing.'}
+                </p>
+              </div>
+            </header>
+
+            <section className="st-card">
+              <div className="st-stats">
+                <div className="st-stat">
+                  <div className="st-stat__label">{zh ? '版本' : 'Version'}</div>
+                  <div className="st-stat__value ui-mono">v{health?.version ?? '0.1.0'}</div>
+                </div>
+                <div className="st-stat">
+                  <div className="st-stat__label">{zh ? '运行模式' : 'Mode'}</div>
+                  <div className="st-stat__value">{health?.mode === 'server' ? (zh ? '服务端' : 'Server') : (zh ? '桌面端' : 'Desktop')}</div>
+                </div>
+                <div className="st-stat">
+                  <div className="st-stat__label">{zh ? '已装插件' : 'Plugins'}</div>
+                  <div className="st-stat__value">{health?.plugins_total ?? plugins.length}</div>
+                </div>
+                <div className="st-stat">
+                  <div className="st-stat__label">{zh ? '活跃子进程' : 'Active Procs'}</div>
+                  <div className="st-stat__value">{health?.plugins_running ?? pluginCounts.running}</div>
+                </div>
+              </div>
+            </section>
+
+            <section className="st-card">
+              <div className="st-card__head">
+                <h3 className="st-card__title">
+                  <Icon name="folder" size={14} />
+                  {zh ? '配置与隔离' : 'Configuration & Isolation'}
+                </h3>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '主配置文件' : 'Main config file'}</span>
+                  <p className="st-row__desc">{zh ? '根目录仅保留 ihub.yaml 与 .env，其余状态与插件数据均分目录存放。' : 'Only ihub.yaml and .env live at the root; state and plugin data are isolated.'}</p>
+                </div>
+                <div className="st-row__ctrl" style={{ maxWidth: '100%' }}>
+                  <div className="st-code-box">
+                    <code title={configPath}>{configPath}</code>
+                    <button
+                      type="button"
+                      className="st-icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      onClick={() => void copyText('cfg', configPath)}
+                      aria-label={zh ? '复制配置文件路径' : 'Copy config path'}
+                    >
+                      <Icon name={copiedKey === 'cfg' ? 'check' : 'copy'} size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '插件面板隔离' : 'Panel origin isolation'}</span>
+                  <p className="st-row__desc">{zh ? '独立子域隔离第三方 HTML，防止插件代码访问宿主管理 API。' : 'Isolates third-party panels on dedicated origins so they cannot call host APIs.'}</p>
+                </div>
+                <div className="st-row__ctrl">
+                  <span className="ui-badge ui-badge--identity ui-mono">{isolationMode}</span>
+                </div>
+              </div>
+            </section>
+
+            <section className="st-card">
+              <div className="st-card__head">
+                <h3 className="st-card__title">
+                  <Icon name="shield" size={14} />
+                  {zh ? '管理令牌' : 'Management Token'}
+                </h3>
+              </div>
+
+              <div className="st-row">
+                <div className="st-row__info">
+                  <span className="st-row__label">{zh ? '查看本机令牌命令' : 'Host CLI command'}</span>
+                  <p className="st-row__desc">
+                    {zh
+                      ? '本机回环页面自动获取令牌；从手机或远程浏览器管理时需配对一次。'
+                      : 'Loopback pages bootstrap automatically; remote browsers pair once with this token.'}
+                  </p>
+                </div>
+                <div className="st-row__ctrl">
+                  <div className="st-code-box">
+                    <code>ihub auth token</code>
+                    <button
+                      type="button"
+                      className="st-icon-btn"
+                      style={{ width: 22, height: 22 }}
+                      onClick={() => void copyText('tokcmd', 'ihub auth token')}
+                      aria-label={zh ? '复制命令' : 'Copy command'}
+                    >
+                      <Icon name={copiedKey === 'tokcmd' ? 'check' : 'copy'} size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="st-card__foot">
+                <span className="ui-meta">{zh ? '令牌仅保存在当前浏览器标签页会话中。' : 'Stored only in this browser tab session.'}</span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn--ghost"
+                    onClick={() => {
+                      setManagementToken(null)
+                      notify(zh ? '已清除当前会话缓存的令牌' : 'Cleared cached session token')
+                    }}
+                  >
+                    {zh ? '清除缓存令牌' : 'Clear Token'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ui-btn"
+                    onClick={() => {
+                      retryAfterTokenRef.current = null
+                      setTokenInput('')
+                      setTokenModalOpen(true)
+                    }}
+                  >
+                    {zh ? '输入令牌…' : 'Enter Token…'}
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
         )}
       </div>
 
-      {toast && (
-        <div
-          className="px-3 py-2 rounded-md text-xs border"
-          style={{ background: 'var(--ink-ok-quiet)', borderColor: 'var(--ink-ok)', color: 'var(--ink-ok-text)' }}
-        >
-          {toast}
-        </div>
-      )}
-
-      {/* Language & Appearance */}
-      <section
-        className="rounded-lg p-4 border space-y-4"
-        style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)' }}
+      {/* ── Install confirmation modal ────────────────────────────── */}
+      <ModalDialog
+        open={confirmInstallOpen}
+        title={zh ? '确认安装第三方插件' : 'Confirm plugin installation'}
+        icon="plugin"
+        onClose={() => setConfirmInstallOpen(false)}
+        footer={
+          <>
+            <button type="button" className="ui-btn" onClick={() => setConfirmInstallOpen(false)}>
+              {zh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary"
+              disabled={!installAck || actionBusy}
+              onClick={() => void handleConfirmInstall()}
+            >
+              {actionBusy ? (zh ? '安装中…' : 'Installing…') : (zh ? '确认安装' : 'Confirm & Install')}
+            </button>
+          </>
+        }
       >
-        <h2 className="text-sm font-semibold">{zh ? '语言与外观（5 套皮肤 × 深浅色）' : 'Language & Appearance (5 Skins × Light/Dark)'}</h2>
-
-        <div className="space-y-1.5">
-          <div className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-            {zh ? '界面语言' : 'Interface Language'}
-          </div>
-          <div className="flex gap-2">
-            {LANGUAGES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => void handleLang(item.id)}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{
-                  background: lang === item.id ? 'var(--ink-accent-strong)' : 'var(--ink-3)',
-                  color: lang === item.id ? 'var(--ink-accent-on)' : 'var(--ink-text)',
-                  borderColor: lang === item.id ? 'var(--ink-accent)' : 'var(--ink-line)',
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-            {zh ? '亮暗模式' : 'Theme Mode'}
-          </div>
-          <div className="flex gap-2">
-            {(['dark', 'light'] as ThemeMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => void handleTheme(mode)}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{
-                  background: activeTheme === mode ? 'var(--ink-accent-strong)' : 'var(--ink-3)',
-                  color: activeTheme === mode ? 'var(--ink-accent-on)' : 'var(--ink-text)',
-                  borderColor: activeTheme === mode ? 'var(--ink-accent)' : 'var(--ink-line)',
-                }}
-              >
-                {mode === 'dark' ? (zh ? '深色 Dark' : 'Dark') : (zh ? '浅色 Light' : 'Light')}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-            {zh ? '配色皮肤' : 'Color Skin'}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {SKINS.map((sk) => (
-              <button
-                key={sk}
-                type="button"
-                onClick={() => void handleSkin(sk)}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{
-                  background: activeSkin === sk ? 'var(--ink-accent-strong)' : 'var(--ink-3)',
-                  color: activeSkin === sk ? 'var(--ink-accent-on)' : 'var(--ink-text)',
-                  borderColor: activeSkin === sk ? 'var(--ink-accent)' : 'var(--ink-line)',
-                }}
-              >
-                {zh ? SKIN_LABELS[sk].zh : SKIN_LABELS[sk].en}
-              </button>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Launcher & Memory Discipline */}
-      <section
-        className="rounded-lg p-4 border space-y-3"
-        style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)' }}
-      >
-        <h2 className="text-sm font-semibold">{zh ? '启动器与低内存回收' : 'Launcher & Low-Memory Lifecycle'}</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="space-y-1 block">
-            <span className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-              {zh ? '全局快捷键（重启生效）' : 'Global Hotkey (restart to apply)'}
-            </span>
-            <input
-              value={hotkey}
-              onChange={(e) => setHotkey(e.target.value)}
-              className="w-full px-2.5 py-1.5 rounded-md text-xs border"
-              style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-            />
-          </label>
-          <label className="space-y-1 block">
-            <span className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-              {zh ? '启动器空闲自动销毁秒数' : 'Launcher Idle Destroy (seconds)'}
-            </span>
-            <input
-              type="number"
-              min={15}
-              value={idleSecs}
-              onChange={(e) => setIdleSecs(Number(e.target.value))}
-              className="w-full px-2.5 py-1.5 rounded-md text-xs border"
-              style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-            />
-          </label>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleSaveLauncher()}
-          className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
-          style={{ background: 'var(--ink-accent-strong)', color: 'var(--ink-accent-on)' }}
-        >
-          {zh ? '保存启动器配置' : 'Save Launcher Config'}
-        </button>
-      </section>
-
-      {/* Plugins overview + authenticated install / manage */}
-      <section
-        className="rounded-lg p-4 border space-y-3"
-        style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)' }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">
-            {zh ? `插件管理（已安装 ${plugins.length} 个）` : `Plugin Management (${plugins.length} installed)`}
-          </h2>
-        </div>
-        <p className="text-xs" style={{ color: 'var(--ink-text-3)' }}>
+        <p style={{ margin: 0 }}>
           {zh
-            ? '管理写操作受「管理令牌 + 同源校验」保护。本机页面会自动获取令牌；从手机/远程访问时首次管理需输入令牌（可在本机终端运行 ihub auth token 查看）。'
-            : 'Management writes are protected by management token + strict same-origin checks. Local pages bootstrap automatically; remote browsers pair once with the token from `ihub auth token`.'}
+            ? '安装后插件将在你的账户权限下执行代码并写入其数据目录，请仅安装信任来源的插件。'
+            : 'Installed plugins execute code under your user account and write to their data directory. Only install from trusted sources.'}
         </p>
-
-        <div className="rounded-md border p-3 space-y-2.5" style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)' }}>
-          <div className="text-xs font-medium">{zh ? '安装新插件' : 'Install a plugin'}</div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-            <input
-              value={installSource}
-              onChange={(e) => setInstallSource(e.target.value)}
-              placeholder={zh ? 'owner/repo、git 地址或本机目录路径' : 'owner/repo, git URL, or local bundle path'}
-              aria-label={zh ? '插件来源' : 'Plugin source'}
-              className="md:col-span-2 w-full px-2.5 py-1.5 rounded-md text-xs border"
-              style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-            />
-            <input
-              value={installSubdir}
-              onChange={(e) => setInstallSubdir(e.target.value)}
-              placeholder={zh ? '子目录（可选，monorepo 用）' : 'Subdirectory (optional)'}
-              className="w-full px-2.5 py-1.5 rounded-md text-xs border"
-              style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-            />
+        <div className="st-modal__kv">
+          <div className="st-modal__kv-row">
+            <span className="st-modal__kv-k">{zh ? '来源' : 'Source'}</span>
+            <code className="st-modal__kv-v ui-mono">{installSource.trim()}</code>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--ink-text-2)' }}>
-              <input type="checkbox" checked={installForce} onChange={(e) => setInstallForce(e.target.checked)} />
-              {zh ? '覆盖已存在的同名插件' : 'Overwrite existing plugin (--force)'}
-            </label>
-            <button
-              type="button"
-              disabled={!installSource.trim() || actionBusy}
-              onClick={() => {
-                setInstallAck(false)
-                setConfirmInstallOpen(true)
-              }}
-              className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-50"
-              style={{ background: 'var(--ink-accent-strong)', color: 'var(--ink-accent-on)' }}
-            >
-              {zh ? '安装…' : 'Install…'}
-            </button>
+          <div className="st-modal__kv-row">
+            <span className="st-modal__kv-k">{zh ? '类型' : 'Type'}</span>
+            <span className="st-modal__kv-v">{sourceKindLabel(installSource)}</span>
           </div>
-          <p className="text-[11px]" style={{ color: 'var(--ink-text-3)' }}>
-            {zh
-              ? '提示：Git 来源按当前仓库内容安装；纯 Go 源码仓库请先构建，或安装已打包的 Release/构建目录（manifest.json 与二进制位于顶层）。'
-              : 'Tip: Git sources are installed from repository contents. For pure-Go source repos, install a built bundle directory (manifest.json + binary at top level).'}
-          </p>
-        </div>
-
-        {/* Installable catalog from registry.json */}
-        <div className="rounded-md border p-3 space-y-2.5" style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)' }}>
-          <div className="flex items-center justify-between">
-            <div className="text-xs font-medium">
-              {zh ? `可安装插件目录（${catalog.length}）` : `Plugin catalog (${catalog.length})`}
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadCatalog()}
-              disabled={catalogLoading}
-              className="text-xs px-2 py-0.5 rounded border cursor-pointer"
-              style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text-2)' }}
-            >
-              {catalogLoading ? (zh ? '刷新中…' : 'Loading…') : (zh ? '刷新目录' : 'Refresh')}
-            </button>
-          </div>
-          {catalog.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {catalog.map((c) => (
-                <div
-                  key={c.id}
-                  className="flex flex-col justify-between rounded-md border p-2.5 gap-2"
-                  style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)' }}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium truncate">{c.name}</span>
-                      <span style={{ color: 'var(--ink-text-3)' }} className="text-[11px] whitespace-nowrap">
-                        {c.builtin
-                          ? (zh ? '已内置' : 'Built-in')
-                          : c.installed
-                            ? (zh ? `已装 v${c.installed_version || c.version}` : `Installed v${c.installed_version || c.version}`)
-                            : (zh ? '未安装' : 'Not installed')}
-                      </span>
-                    </div>
-                    <p className="text-[11px] mt-1 leading-snug" style={{ color: 'var(--ink-text-3)' }}>
-                      {c.description}
-                    </p>
-                  </div>
-                  {!c.builtin && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => openCatalogInstall(c)}
-                        disabled={actionBusy}
-                        className="px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer border"
-                        style={{
-                          background: c.installed ? 'var(--ink-3)' : 'var(--ink-accent-strong)',
-                          borderColor: c.installed ? 'var(--ink-line)' : 'transparent',
-                          color: c.installed ? 'var(--ink-text)' : 'var(--ink-accent-on)',
-                        }}
-                      >
-                        {c.installed ? (zh ? '重装 / 更新' : 'Reinstall / Update') : (zh ? '一键安装' : 'Install')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
+          {installSubdir.trim() && (
+            <div className="st-modal__kv-row">
+              <span className="st-modal__kv-k">{zh ? '子目录' : 'Subdir'}</span>
+              <code className="st-modal__kv-v ui-mono">{installSubdir.trim()}</code>
             </div>
           )}
-        </div>
-
-        {plugins.length > 0 && (
-          <div className="space-y-2">
-            {plugins.map((p) => (
-              <div
-                key={p.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border text-xs"
-                style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)' }}
-              >
-                <div>
-                  <span className="font-medium">{p.name}</span>{' '}
-                  <span style={{ color: 'var(--ink-text-3)' }}>
-                    ({p.id} v{p.version ?? '0.1.0'} · {p.transport ?? 'unix'})
-                  </span>
-                  {!p.enabled && (
-                    <span className="ml-1.5 text-[11px]" style={{ color: 'var(--ink-warn-text, #b45309)' }}>
-                      [{zh ? '已停用' : 'disabled'}]
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {p.inprocess_only ? (
-                    <span style={{ color: 'var(--ink-ok-text)' }}>
-                      {zh ? '进程内 · 常驻' : 'In-process · Resident'}
-                    </span>
-                  ) : p.can_inprocess ? (
-                    <>
-                      <span style={{ color: 'var(--ink-ok-text)' }}>
-                        {p.runtime === 'inprocess' ? (zh ? '进程内' : 'In-process') : p.running ? (zh ? '运行中' : 'Running') : (zh ? '空闲' : 'Idle')}
-                      </span>
-                      <select
-                        aria-label={zh ? '运行方式' : 'Runtime mode'}
-                        value={p.runtime ?? 'process'}
-                        onChange={(e) => void changeRuntime(p.id, e.target.value)}
-                        className="ui-input text-[11px] px-2 py-1 h-auto"
-                        style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)' }}
-                      >
-                        <option value="inprocess">{zh ? '进程内 (0 子进程)' : 'In-process (0 proc)'}</option>
-                        <option value="process">{zh ? '独立进程 (空闲回收)' : 'Subprocess (auto-reap)'}</option>
-                      </select>
-                    </>
-                  ) : (
-                    <span style={{ color: p.running && p.enabled ? 'var(--ink-ok-text)' : 'var(--ink-text-3)' }}>
-                      {!p.enabled ? (zh ? '已停用' : 'Disabled') : p.running ? (zh ? '运行中' : 'Running') : (zh ? '休眠 (0 进程)' : 'Idle (0 proc)')}
-                    </span>
-                  )}
-                  {p.has_panel && p.panel_url && p.enabled && (
-                    <a href={p.panel_url} target="_blank" rel="noreferrer" style={{ color: 'var(--ink-accent-text)' }}>
-                      {zh ? '面板 ↗' : 'Panel ↗'}
-                    </a>
-                  )}
-                  {!p.inprocess_only && (
-                    <button
-                      type="button"
-                      onClick={() => void handleToggleEnabled(p)}
-                      disabled={actionBusy}
-                      className="px-2 py-1 rounded border cursor-pointer"
-                      style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-                    >
-                      {p.enabled ? (zh ? '停用' : 'Disable') : (zh ? '启用' : 'Enable')}
-                    </button>
-                  )}
-                  {p.installed_external && (
-                    <button
-                      type="button"
-                      onClick={() => setRemoveTarget(p)}
-                      disabled={actionBusy}
-                      className="px-2 py-1 rounded border cursor-pointer"
-                      style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-danger, #dc2626)' }}
-                    >
-                      {zh ? '卸载' : 'Remove'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Install confirmation modal */}
-      {confirmInstallOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={zh ? '确认安装插件' : 'Confirm plugin installation'}
-            className="w-full max-w-md rounded-lg border p-4 space-y-3 shadow-xl"
-            style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-          >
-            <h3 className="text-sm font-semibold">{zh ? '确认安装第三方插件' : 'Confirm third-party plugin install'}</h3>
-            <p className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-              {zh
-                ? '安装后插件将在你的账户权限下在本机执行代码并写入其数据目录。请仅安装你信任来源的插件。'
-                : 'Installed plugins execute code under your user account and write to their data directory. Only install from sources you trust.'}
-            </p>
-            <div className="rounded-md border p-2.5 text-xs space-y-1.5" style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)' }}>
-              <div className="break-all"><span style={{ color: 'var(--ink-text-3)' }}>{zh ? '来源：' : 'Source: '}</span><code>{installSource.trim()}</code></div>
-              <div><span style={{ color: 'var(--ink-text-3)' }}>{zh ? '类型：' : 'Type: '}</span>{sourceKindLabel(installSource)}</div>
-              {installSubdir.trim() && <div><span style={{ color: 'var(--ink-text-3)' }}>{zh ? '子目录：' : 'Subdir: '}</span><code>{installSubdir.trim()}</code></div>}
-              <div><span style={{ color: 'var(--ink-text-3)' }}>{zh ? '覆盖同名：' : 'Overwrite: '}</span>{installForce ? (zh ? '是' : 'Yes') : (zh ? '否' : 'No')}</div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-[11px]" style={{ color: 'var(--ink-text-3)' }}>{zh ? '安装方式' : 'Install method'}</div>
-              <select
-                aria-label={zh ? '安装方式' : 'Install method'}
-                value={installMode}
-                onChange={(e) => setInstallMode(e.target.value as 'auto' | 'release' | 'git')}
-                className="w-full px-2 py-1.5 rounded-md text-xs border"
-                style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-              >
-                <option value="auto">{zh ? '自动：优先预编译 Release 包，无则克隆源码' : 'Auto: prebuilt Release bundle first, git fallback'}</option>
-                <option value="release">{zh ? '仅预编译 Release 包（下载二进制，不克隆源码）' : 'Prebuilt Release bundle only (binary)'}</option>
-                <option value="git">{zh ? '仅克隆 Git 源码仓库' : 'Git clone source only'}</option>
-              </select>
-            </div>
-            <label className="flex items-start gap-2 text-xs cursor-pointer" style={{ color: 'var(--ink-text)' }}>
-              <input type="checkbox" checked={installAck} onChange={(e) => setInstallAck(e.target.checked)} className="mt-0.5" />
-              <span>{zh ? '我确认该来源可信，授权在本机安装并允许其运行' : 'I trust this source and authorize installing and running it on this machine'}</span>
-            </label>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmInstallOpen(false)}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-              >
-                {zh ? '取消' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                disabled={!installAck || actionBusy}
-                onClick={() => void handleConfirmInstall()}
-                className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--ink-accent-strong)', color: 'var(--ink-accent-on)' }}
-              >
-                {actionBusy ? (zh ? '安装中…' : 'Installing…') : (zh ? '确认安装' : 'Confirm & Install')}
-              </button>
-            </div>
+          <div className="st-modal__kv-row">
+            <span className="st-modal__kv-k">{zh ? '覆盖同名' : 'Overwrite'}</span>
+            <span className="st-modal__kv-v">{installForce ? (zh ? '是' : 'Yes') : (zh ? '否' : 'No')}</span>
           </div>
         </div>
-      )}
-
-      {/* Remove confirmation modal */}
-      {removeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={zh ? '确认卸载插件' : 'Confirm plugin removal'}
-            className="w-full max-w-sm rounded-lg border p-4 space-y-3 shadow-xl"
-            style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span className="ui-meta">{zh ? '安装方式' : 'Install method'}</span>
+          <select
+            aria-label={zh ? '安装方式' : 'Install method'}
+            value={installMode}
+            onChange={(e) => setInstallMode(e.target.value as 'auto' | 'release' | 'git')}
+            className="st-select"
+            style={{ width: '100%', height: 32 }}
           >
-            <h3 className="text-sm font-semibold">{zh ? `卸载插件 ${removeTarget.name}？` : `Remove ${removeTarget.name}?`}</h3>
-            <p className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-              {zh
-                ? '将停止该插件进程并删除其安装目录（不会删除 data/ 下的用户数据）。'
-                : 'Stops the plugin process and removes its installed directory (user data in data/ is kept).'}
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRemoveTarget(null)}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-              >
-                {zh ? '取消' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handleConfirmRemove()}
-                className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
-                style={{ background: 'var(--ink-accent-strong)', color: 'var(--ink-accent-on)' }}
-              >
-                {zh ? '确认卸载' : 'Confirm Remove'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+            <option value="auto">{zh ? '自动：优先预编译 Release 包，无则克隆源码' : 'Auto: prebuilt Release bundle first, git fallback'}</option>
+            <option value="release">{zh ? '仅预编译 Release 包（下载二进制）' : 'Prebuilt Release bundle only (binary)'}</option>
+            <option value="git">{zh ? '仅克隆 Git 源码仓库' : 'Git clone source only'}</option>
+          </select>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, color: 'var(--ink-text)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={installAck} onChange={(e) => setInstallAck(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>{zh ? '我确认该来源可信，授权在本机安装并允许其运行' : 'I trust this source and authorize installing and running it on this machine'}</span>
+        </label>
+      </ModalDialog>
 
-      {/* Remote management token pairing modal */}
-      {tokenModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.5)' }}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={zh ? '输入管理令牌' : 'Enter management token'}
-            className="w-full max-w-md rounded-lg border p-4 space-y-3 shadow-xl"
-            style={{ background: 'var(--ink-2)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-          >
-            <h3 className="text-sm font-semibold">{zh ? '远程管理需要管理令牌' : 'Management token required'}</h3>
-            <p className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-              {zh
-                ? '当前设备不是本机回环访问，无法自动获取令牌。请在宿主电脑终端运行 ihub auth token 查看并粘贴到下方（仅保存在本次浏览器标签会话中）。'
-                : 'This device is not on loopback and cannot bootstrap automatically. Run `ihub auth token` on the host machine and paste it below (kept only in this tab session).'}
-            </p>
-            <input
-              type="password"
-              value={tokenInput}
-              onChange={(e) => setTokenInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void submitManagementToken()
+      {/* ── Remove confirmation modal ─────────────────────────────── */}
+      <ModalDialog
+        open={Boolean(removeTarget)}
+        title={removeTarget ? (zh ? `卸载「${removeTarget.name}」？` : `Remove ${removeTarget.name}?`) : ''}
+        icon="trash"
+        small
+        onClose={() => setRemoveTarget(null)}
+        footer={
+          <>
+            <button type="button" className="ui-btn" onClick={() => setRemoveTarget(null)}>
+              {zh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn--danger"
+              disabled={actionBusy}
+              onClick={() => void handleConfirmRemove()}
+            >
+              {zh ? '确认卸载' : 'Confirm Remove'}
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>
+          {zh
+            ? '将停止该插件进程并删除其安装目录，data/ 目录下的用户数据会保留。'
+            : 'Stops the plugin process and removes its installed directory. User data in data/ is kept.'}
+        </p>
+      </ModalDialog>
+
+      {/* ── Remote management token modal ─────────────────────────── */}
+      <ModalDialog
+        open={tokenModalOpen}
+        title={zh ? '管理令牌配对' : 'Management token'}
+        icon="shield"
+        onClose={() => {
+          setTokenModalOpen(false)
+          retryAfterTokenRef.current = null
+        }}
+        footer={
+          <>
+            <button
+              type="button"
+              className="ui-btn"
+              onClick={() => {
+                setTokenModalOpen(false)
+                retryAfterTokenRef.current = null
               }}
-              placeholder={zh ? '粘贴管理令牌' : 'Paste management token'}
-              autoFocus
-              className="w-full px-2.5 py-2 rounded-md text-xs border font-mono"
-              style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTokenModalOpen(false)
-                  retryAfterTokenRef.current = null
-                }}
-                className="px-3 py-1.5 rounded-md text-xs border cursor-pointer"
-                style={{ background: 'var(--ink-3)', borderColor: 'var(--ink-line)', color: 'var(--ink-text)' }}
-              >
-                {zh ? '取消' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                disabled={!tokenInput.trim() || actionBusy}
-                onClick={() => void submitManagementToken()}
-                className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--ink-accent-strong)', color: 'var(--ink-accent-on)' }}
-              >
-                {zh ? '确认并继续' : 'Continue'}
-              </button>
-            </div>
-          </div>
+            >
+              {zh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              className="ui-btn ui-btn--primary"
+              disabled={!tokenInput.trim() || actionBusy}
+              onClick={() => void submitManagementToken()}
+            >
+              {zh ? '确认并继续' : 'Continue'}
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>
+          {zh
+            ? '请在宿主电脑终端运行 ihub auth token 查看并粘贴到下方（仅保存在本次浏览器标签会话中）。'
+            : 'Run `ihub auth token` on the host machine and paste it below (kept only in this tab session).'}
+        </p>
+        <input
+          type="password"
+          value={tokenInput}
+          onChange={(e) => setTokenInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void submitManagementToken()
+          }}
+          placeholder={zh ? '粘贴管理令牌' : 'Paste management token'}
+          autoFocus
+          className="ui-input ui-mono"
+        />
+      </ModalDialog>
+
+      {/* ── Floating toast (zero layout shift) ────────────────────── */}
+      {toast && (
+        <div
+          role="status"
+          className={`st-toast${toast.tone === 'error' ? ' st-toast--error' : ''}`}
+          onClick={() => setToast(null)}
+        >
+          <Icon name={toast.tone === 'error' ? 'warning' : 'check'} size={14} className="st-toast__icon" />
+          <span>{toast.msg}</span>
         </div>
       )}
     </div>

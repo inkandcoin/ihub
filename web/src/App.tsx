@@ -659,7 +659,7 @@ export default function App() {
             </Suspense>
           </section>
         ) : (
-          <div className={`flex-1 min-h-0 ${activeTool?.panel && activeToolId !== 'services' && activeToolId !== 'links' && activeToolId !== 'rss' && activeToolId !== 'vitals' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto relative'}`}>
+          <div className={`flex-1 min-h-0 ${activeTool?.panel && activeToolId !== 'services' && activeToolId !== 'links' && activeToolId !== 'rss' && activeToolId !== 'vitals' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto [scrollbar-gutter:stable] relative'}`}>
             <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
               {viewMode === 'settings' ? (
                 <Settings onBack={() => setViewMode('workbench')} />
