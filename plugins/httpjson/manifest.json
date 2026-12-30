@@ -1,0 +1,32 @@
+{
+  "id": "httpjson",
+  "version": "0.1.0",
+  "name": {
+    "en": "JSON Cards",
+    "zh-CN": "JSON 卡片"
+  },
+  "description": {
+    "en": "Turn any JSON HTTP endpoint into wall cards with paths and format templates",
+    "zh-CN": "把任意 JSON 接口按路径和模板渲染成信息墙指标卡片"
+  },
+  "command": [
+    "./httpjson"
+  ],
+  "transport": "auto",
+  "panel": "panel",
+  "cache_ttl_seconds": 60,
+  "idle_timeout_seconds": 120,
+  "api_prefixes": [
+    "/api/httpjson"
+  ],
+  "tiles": [
+    {
+      "id": "cells",
+      "title": {
+        "en": "JSON Cards",
+        "zh-CN": "JSON 卡片"
+      },
+      "path": "/tile/cells"
+    }
+  ]
+}

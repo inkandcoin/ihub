@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build web frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Vet server build
+        run: CGO_ENABLED=0 go vet -tags server ./...
+      - name: Test server build
+        run: CGO_ENABLED=0 go test -tags server -count=1 ./...
+
+  desktop-vet-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build web frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+      - name: Vet desktop purego build
+        run: CGO_ENABLED=0 go vet -tags purego ./...
+      - name: Test with race detector
+        run: go test -race -tags server -count=1 ./...

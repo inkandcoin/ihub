@@ -1,0 +1,92 @@
+English | [简体中文](README.zh-CN.md)
+
+# ihub
+
+A lightweight, low-memory, local-first personal desktop launcher, information wall, single-file HTML capsule container, and language-agnostic plugin gateway — written in **Go + Wails v3**.
+
+## Highlights
+
+- **Single Go Core, Desktop & Headless Server**: One codebase compiles to a native macOS/Windows/Linux desktop app (`CGO_ENABLED=0 -tags purego`) and an ~11 MB static headless server (`-tags server`) for Docker / self-hosted Web access.
+- **Low-Memory Hybrid WebView Lifecycle (~26–36 MiB Idle)**:
+  - **Resident Layer (0 WebView)**: System tray, global hotkey (`Option+Shift+Space` / configurable), local HTTP API, and zero resident plugin processes.
+  - **Launcher Panel (`NSPanel` WebView)**: Non-activating floating launcher with full CJK IME & rich preview; hides on `Esc`/blur for 0 ms repeat opens and automatically destroys itself after an idle timeout.
+  - **Information Wall (On-Demand WebView)**: Destroyed immediately on close and recreated on demand with `localStorage` instant-paint caching.
+- **Language-Agnostic On-Demand Plugin Gateway**:
+  - Plugins live in `~/.ihub/plugins/<id>/` (`manifest.json`, optional executable in any language, optional static `panel/`).
+  - Unified **HTTP/1.1 (+ SSE)** over **Unix Domain Sockets (`0600`)** on Unix or **`127.0.0.1:0` + stdout JSON handshake** on Windows, authenticated with a per-launch random `X-IHub-Token`.
+  - **Zero resident processes by default**: spawned on demand, reaped when idle, with SWR (`cache_ttl`) and optional `background_interval` wakeups.
+  - **Strict security**: panels isolated on `<id>.plugins.localhost` with strict CSP; plugin install/remove and settings writes require a management token plus same-origin checks and explicit confirmation.
+- **Built-in Lightweight Clipboard**: Local JSON index + PNG store, smart type detection, deduplication, pinning, search, and privacy-filtered macOS pasteboard monitoring.
+- **File-over-App Data Layout (`~/.ihub/`)**: Human-edited `ihub.yaml` separated from machine state, per-plugin `data/` and `cache/`, and ETag-protected atomic writes.
+- **Bilingual (`en` / `zh-CN`)**: First-class English and Simplified Chinese support across CLI, API, UI, and plugin manifests.
+
+## Architecture
+
+```text
+internal/
+├── config/      ~/.ihub paths, YAML config (comment-preserving), .env
+├── i18n/        Bilingual (en / zh-CN) catalogs
+├── wall/        Wall layout storage and ETag conflict checks
+├── capsule/     Capsule hosting + atomic data R/W
+├── cards/       Wall service/link card store and fetchers
+├── clipboard/   Clipboard store + macOS pasteboard watcher
+├── plugin/      Plugin manager: discovery, UDS/TCP proxy, SWR tiles, idle/busy lease, dual-mode & Release install
+├── plugkit/     Standalone plugin server bootstrap (auth, UDS/TCP, shutdown)
+├── launcher/    Desktop runtime (Wails v3 / purego) and tray
+└── server/      Unified net/http handler for desktop and headless server
+web/             Embedded React Web UI (wall, launcher, panels, settings)
+examples/        Minimal pure-Go reference plugin
+```
+
+## Quick Start
+
+```bash
+# Run all unit tests
+make test
+
+# Build headless server / CLI binary (macOS or current OS)
+make build-server
+./bin/ihub health
+./bin/ihub serve --port 8790
+
+# Manage built-in clipboard history via CLI
+./bin/ihub clipboard add "https://wails.io"
+./bin/ihub clipboard list --json
+
+# Build and link the pure-Go reference plugin
+CGO_ENABLED=0 go build -o examples/plugins/hello-world/hello-world ./examples/plugins/hello-world
+./bin/ihub plugin link ./examples/plugins/hello-world
+./bin/ihub plugin list
+
+# Build desktop app (zero-cgo purego on macOS)
+make package-macos
+open bin/ihub.app
+
+# Cross-compile static Linux amd64 binary for Docker / home servers
+make build-linux
+```
+
+## Configuration Layout (`~/.ihub/`)
+
+```text
+~/.ihub/
+├── ihub.yaml          # Single human-edited config (preserves YAML comments)
+├── .env               # Secrets (0600, excluded from dotfiles/Git)
+├── state/             # High-frequency state (layout.json, etc.)
+├── data/<plugin-id>/  # Per-plugin persistent data (IHUB_DATA_DIR)
+├── cache/             # Disposable caches (SWR tiles, favicons, logs)
+├── plugins/           # Installed or linked plugin directories
+├── capsules/          # Single-file HTML apps (scanned verbatim)
+└── run/               # Ephemeral UDS sockets (0600)
+```
+
+## Documentation
+
+- [简体中文说明](README.zh-CN.md)
+- [Engineering Handbook (`AGENTS.md`)](AGENTS.md)
+- [Contributing (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+- [Security Policy (`SECURITY.md`)](SECURITY.md)
+
+## License
+
+[MIT](LICENSE)

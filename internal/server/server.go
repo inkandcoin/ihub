@@ -1,0 +1,1014 @@
+// Package server implements the unified net/http handler shared identically by
+// the desktop Wails v3 app and the headless Server Build (-tags server).
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/inkandcoin/ihub/internal/capsule"
+	"github.com/inkandcoin/ihub/internal/clipboard"
+	"github.com/inkandcoin/ihub/internal/config"
+	"github.com/inkandcoin/ihub/internal/i18n"
+	"github.com/inkandcoin/ihub/internal/launcher"
+	"github.com/inkandcoin/ihub/internal/plugin"
+	"github.com/inkandcoin/ihub/internal/wall"
+	"github.com/inkandcoin/ihub/web"
+	"gopkg.in/yaml.v3"
+)
+
+// WindowHooks lets desktop builds wire native WebView lifecycle actions into the HTTP API.
+type WindowHooks struct {
+	OpenWall             func()
+	CloseWall            func()
+	OpenWidget           func()
+	OpenLauncher         func()
+	HideLauncher         func()
+	SetLauncherPinned    func(bool)
+	SetWidgetAlwaysOnTop func(bool)
+}
+
+// Dependencies groups all core modules served by the HTTP handler.
+type Dependencies struct {
+	Mode        string
+	Paths       config.Paths
+	Wall        *wall.Store
+	Capsules    *capsule.Store
+	Clipboard   *clipboard.Store
+	Plugins     *plugin.Manager
+	WindowHooks WindowHooks
+}
+
+// Cell matches the wall cell wire contract rendered by the 2D Bento Dashboard.
+type Cell struct {
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Status      string           `json:"status"` // ok | warn | alert
+	Summary     string           `json:"summary"`
+	UpdatedAt   string           `json:"updated_at"`
+	Href        string           `json:"href"`
+	Zone        string           `json:"zone"` // status | todo
+	Order       int              `json:"order"`
+	Enabled     bool             `json:"enabled"`
+	StaleAfter  int              `json:"stale_after"`
+	Source      string           `json:"source"`
+	Staleness   string           `json:"staleness,omitempty"`
+	SourceError *CellSourceError `json:"source_error,omitempty"`
+	Detail      []CellDetailItem `json:"detail,omitempty"`
+	Blocks      []CellBlock      `json:"blocks,omitempty"`
+	MaxBlocks   int              `json:"max_blocks,omitempty"`
+	Icon        string           `json:"icon,omitempty"`
+	Variant     string           `json:"variant,omitempty"`
+	Embed       *CellEmbed       `json:"embed,omitempty"`
+	Abbr        string           `json:"abbr,omitempty"`
+}
+
+// CellEmbed carries sandboxed HTML + structured data pushed to an embedded wall card.
+type CellEmbed struct {
+	HTML   string `json:"html"`
+	Height int    `json:"height,omitempty"`
+	Data   any    `json:"data,omitempty"`
+}
+
+// CellSourceError surfaces real upstream/plugin failures without faking green.
+type CellSourceError struct {
+	Message string `json:"message"`
+	Hint    string `json:"hint"`
+}
+
+// CellDetailItem renders one row inside a wall card.
+type CellDetailItem struct {
+	Text        string `json:"text"`
+	Href        string `json:"href,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	Description string `json:"description,omitempty"`
+	HrefLAN     string `json:"href_lan,omitempty"`
+	HrefWAN     string `json:"href_wan,omitempty"`
+}
+
+// CellBlock renders a compact label -> value metric chip inside a wall card.
+type CellBlock struct {
+	Label     string `json:"label"`
+	Value     string `json:"value"`
+	Tone      string `json:"tone,omitempty"`
+	ValueOnly bool   `json:"valueOnly,omitempty"`
+}
+
+// ToolEntry represents a workbench tool or plugin exposed on GET /api/tools.
+type ToolEntry struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Icon        string `json:"icon"`
+	Description string `json:"description"`
+	Keywords    string `json:"keywords,omitempty"`
+	Ready       bool   `json:"ready"`
+	Status      string `json:"status"`
+	Panel       string `json:"panel,omitempty"`
+}
+
+// NewHandler constructs the unified router with subdomain plugin isolation
+// and Referer/Origin enforcement on host /api/* routes.
+func NewHandler(deps Dependencies) http.Handler {
+	if deps.Clipboard == nil {
+		deps.Clipboard = clipboard.NewStore(deps.Paths)
+	}
+	if deps.Plugins != nil {
+		deps.Plugins.SetClipboardStore(deps.Clipboard)
+		deps.Plugins.SetBuiltinHooks(deps.WindowHooks.HideLauncher)
+	}
+	mux := http.NewServeMux()
+
+	// Host API endpoints (strictly guarded against isolated HTML origins; NO Web plugin install routes).
+	api := http.NewServeMux()
+
+	api.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		plugins := deps.Plugins.List(locale, requestBaseURL(r))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"version":         config.Version,
+			"mode":            deps.Mode,
+			"locale":          locale,
+			"pid":             os.Getpid(),
+			"go_alloc_mb":     float64(m.Alloc) / (1024 * 1024),
+			"plugins_total":   len(plugins),
+			"plugins_running": deps.Plugins.RunningCount(),
+		})
+	})
+
+	api.HandleFunc("GET /api/tools", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		zh := strings.HasPrefix(strings.ToLower(locale), "zh")
+		tools := []ToolEntry{
+			{
+				ID:          "dashboard",
+				Name:        pickZh(zh, "信息墙", "Wall"),
+				Icon:        "dashboard",
+				Description: pickZh(zh, "2D 拖拽信息墙与插件卡片容器", "2D draggable information wall and plugin tiles"),
+				Ready:       true,
+				Status:      "ok",
+			},
+		}
+		for _, p := range deps.Plugins.List(locale, requestBaseURL(r)) {
+			if !p.Enabled {
+				continue
+			}
+			icon := p.Icon
+			if icon == "" {
+				icon = "plug"
+			}
+			keywords := ""
+			if p.ID == "clipboard" {
+				keywords = "clipboard cb paste history 剪贴板 历史 粘贴 复制"
+			}
+			tools = append(tools, ToolEntry{
+				ID:          p.ID,
+				Name:        p.Name,
+				Icon:        icon,
+				Description: p.Description,
+				Keywords:    keywords,
+				Ready:       true,
+				Status:      "ok",
+				Panel:       p.PanelURL,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tools": tools})
+	})
+
+	api.HandleFunc("GET /api/commands", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "commands": []any{}})
+	})
+
+	api.HandleFunc("GET /api/dashboard/wall", func(w http.ResponseWriter, r *http.Request) {
+		res, err := deps.Wall.Read()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		w.Header().Set("ETag", res.Version)
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	api.HandleFunc("POST /api/dashboard/wall", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		var body struct {
+			Config      wall.PresentationConfig `json:"config"`
+			BaseVersion string                  `json:"base_version"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		ifMatch := body.BaseVersion
+		if ifMatch == "" {
+			ifMatch = r.Header.Get("If-Match")
+		}
+		saved, err := deps.Wall.Save(body.Config, ifMatch)
+		if errors.Is(err, wall.ErrConflict) {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]any{"ok": false, "error": i18n.T(locale, "err.conflict")})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		w.Header().Set("ETag", saved.Version)
+		writeJSON(w, http.StatusOK, saved)
+	})
+
+	api.HandleFunc("GET /api/dashboard/cells", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		force := r.URL.Query().Get("refresh") == "true"
+		cells := buildWallCells(r, deps, cfg, locale, force)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"generated_at":    time.Now().UTC().Format(time.RFC3339),
+			"next_refresh_in": 30,
+			"total":           len(cells),
+			"count":           len(cells),
+			"cells":           cells,
+		})
+	})
+
+	api.HandleFunc("GET /api/dashboard/cells/{id}", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		target := r.PathValue("id")
+		for _, c := range buildWallCells(r, deps, cfg, locale, false) {
+			if c.ID == target {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":           true,
+					"generated_at": time.Now().UTC().Format(time.RFC3339),
+					"cell":         c,
+				})
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": i18n.T(locale, "err.not_found")})
+	})
+
+	api.HandleFunc("GET /api/dashboard/history", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"points": 0,
+			"series": map[string]any{},
+		})
+	})
+
+	// Alias /api/wall to the same wall store for clean CLI/external callers.
+	api.HandleFunc("GET /api/wall", func(w http.ResponseWriter, r *http.Request) {
+		res, err := deps.Wall.Read()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		w.Header().Set("ETag", res.Version)
+		writeJSON(w, http.StatusOK, res)
+	})
+
+	api.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		cfg, etag, err := config.LoadFrom(deps.Paths.ConfigFile)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		w.Header().Set("ETag", etag)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"path":   deps.Paths.ConfigFile,
+			"locale": locale,
+			"etag":   etag,
+			"config": cfg,
+			"settings": map[string]any{
+				"version":                cfg.Version,
+				"ui_language":            locale,
+				"app_name":               cfg.AppName,
+				"sidebar_open_on_start":  cfg.Launcher.SidebarOpenOnStart,
+				"favorite_tools":         cfg.Launcher.FavoriteTools,
+				"recent_tools":           cfg.Launcher.RecentTools,
+				"capsules_dir":           cfg.Capsules.Dir,
+				"capsules_connect_hosts": cfg.Capsules.ConnectHosts,
+				"panel_isolation":        cfg.Plugins.PanelIsolation,
+				"hotkeys": map[string]string{
+					"toggle_panel": cfg.Launcher.Hotkey,
+				},
+				"launcher": map[string]any{
+					"idle_destroy_seconds": cfg.Launcher.IdleDestroySeconds,
+					"show_on_start":        cfg.Launcher.ShowOnStart,
+				},
+			},
+		})
+	})
+
+	api.HandleFunc("PUT /api/settings", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		var raw map[string]any
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&raw); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+
+		// Support both flat updates ({locale, skin, ...}) and dotted key updates ({key, value} / {keys: {...}}).
+		updates := make(map[string]any)
+		if k, ok := raw["key"].(string); ok && k != "" {
+			updates[k] = raw["value"]
+		}
+		if km, ok := raw["keys"].(map[string]any); ok {
+			for k, v := range km {
+				updates[k] = v
+			}
+		}
+		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "sidebar_open_on_start", "favorite_tools", "recent_tools", "panel_isolation"} {
+			if v, exists := raw[k]; exists {
+				updates[k] = v
+			}
+		}
+
+		if prRaw, ok := updates["plugin_runtime"]; ok {
+			delete(updates, "plugin_runtime")
+			pr, _ := prRaw.(map[string]any)
+			pid, _ := pr["id"].(string)
+			mode, _ := pr["mode"].(string)
+			if err := deps.Plugins.SetRuntimeMode(pid, mode); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		}
+		etag, err := config.PatchYAML(deps.Paths.ConfigFile, func(doc *yaml.Node) error {
+			for k, v := range updates {
+				if err := applySettingUpdate(doc, k, v); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		cfg, etag, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale("", cfg.Locale)
+		w.Header().Set("ETag", etag)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"path":   deps.Paths.ConfigFile,
+			"locale": locale,
+			"etag":   etag,
+			"config": cfg,
+			"settings": map[string]any{
+				"version":               cfg.Version,
+				"ui_language":           locale,
+				"app_name":              cfg.AppName,
+				"sidebar_open_on_start": cfg.Launcher.SidebarOpenOnStart,
+				"favorite_tools":        cfg.Launcher.FavoriteTools,
+				"recent_tools":          cfg.Launcher.RecentTools,
+				"panel_isolation":       cfg.Plugins.PanelIsolation,
+				"hotkeys": map[string]string{
+					"toggle_panel": cfg.Launcher.Hotkey,
+				},
+			},
+		})
+	}))
+
+	api.HandleFunc("GET /api/capsules", func(w http.ResponseWriter, r *http.Request) {
+		list := deps.Capsules.List()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"enabled":     true,
+			"user_dir":    deps.Capsules.Root(),
+			"default_dir": deps.Paths.CapsulesDir,
+			"count":       len(list),
+			"capsules":    list,
+		})
+	})
+
+	api.HandleFunc("GET /api/plugins", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		list := deps.Plugins.List(locale, requestBaseURL(r))
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"locale":  locale,
+			"count":   len(list),
+			"plugins": list,
+			"tools":   list,
+		})
+	})
+
+	api.HandleFunc("GET /api/plugins/catalog", handlePluginCatalog(deps))
+	api.HandleFunc("GET /api/plugins/tiles", func(w http.ResponseWriter, r *http.Request) {
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		force := r.URL.Query().Get("refresh") == "true"
+		tiles := deps.Plugins.GetAllTiles(r.Context(), locale, force)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "locale": locale, "count": len(tiles), "tiles": tiles})
+	})
+
+	api.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
+		apps := launcher.ScanApps()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(apps), "apps": apps})
+	})
+
+	api.HandleFunc("POST /api/apps/launch", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&body); err != nil || strings.TrimSpace(body.Path) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "path is required"})
+			return
+		}
+		if err := launcher.LaunchApp(body.Path); err != nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	api.HandleFunc("POST /api/window/open", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tool string `json:"tool"`
+			Path string `json:"path"`
+			URL  string `json:"url"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		target, err := resolveOpenTarget(requestBaseURL(r), body.Tool, body.Path, body.URL)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		launcher.OpenExternalURL(target)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target})
+	})
+
+	api.HandleFunc("POST /api/window/open-wall", func(w http.ResponseWriter, r *http.Request) {
+		if deps.WindowHooks.OpenWall != nil {
+			deps.WindowHooks.OpenWall()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	api.HandleFunc("POST /api/window/close-wall", func(w http.ResponseWriter, r *http.Request) {
+		if deps.WindowHooks.CloseWall != nil {
+			deps.WindowHooks.CloseWall()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	api.HandleFunc("POST /api/window/open-widget", func(w http.ResponseWriter, r *http.Request) {
+		if deps.WindowHooks.OpenWidget != nil {
+			deps.WindowHooks.OpenWidget()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	api.HandleFunc("POST /api/window/widget-always-on-top", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			AlwaysOnTop bool `json:"always_on_top"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if deps.WindowHooks.SetWidgetAlwaysOnTop != nil {
+			deps.WindowHooks.SetWidgetAlwaysOnTop(body.AlwaysOnTop)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "always_on_top": body.AlwaysOnTop})
+	})
+
+	api.HandleFunc("POST /api/window/open-launcher", func(w http.ResponseWriter, r *http.Request) {
+		if deps.WindowHooks.OpenLauncher != nil {
+			deps.WindowHooks.OpenLauncher()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	api.HandleFunc("POST /api/window/pin-launcher", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Pinned bool `json:"pinned"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if deps.WindowHooks.SetLauncherPinned != nil {
+			deps.WindowHooks.SetLauncherPinned(body.Pinned)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pinned": body.Pinned})
+	})
+
+	api.HandleFunc("POST /api/window/hide-launcher", func(w http.ResponseWriter, r *http.Request) {
+		if deps.WindowHooks.HideLauncher != nil {
+			deps.WindowHooks.HideLauncher()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	api.HandleFunc("GET /api/auth/bootstrap", handleAuthBootstrap(deps))
+	api.HandleFunc("POST /api/plugins/install", withManagementAuth(deps, handlePluginInstall(deps)))
+	api.HandleFunc("POST /api/plugins/remove", withManagementAuth(deps, handlePluginRemove(deps)))
+	api.HandleFunc("POST /api/plugins/{id}/enable", withManagementAuth(deps, handlePluginEnable(deps)))
+
+	// Generic plugin-contributed API prefix forwarding (host routes above always take priority).
+	api.HandleFunc("/api/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		if plugID, ok := deps.Plugins.MatchAPIPrefix(r.URL.Path); ok {
+			cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+			locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+			deps.Plugins.ProxyRequest(&apiPluginProxyWriter{ResponseWriter: w}, r, plugID, r.URL.Path, locale)
+			return
+		}
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
+	})
+
+	mux.Handle("/api/", isolatedOriginGuard(deps.Paths, api))
+
+	// Capsules hosting (/capsules/*): static HTML + ./data/ atomic R/W with ETag 412 + CSP.
+	mux.HandleFunc("GET /capsules/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		rel := r.PathValue("path")
+		data, etag, target, err := deps.Capsules.Read(rel)
+		if err != nil {
+			status := http.StatusNotFound
+			if errors.Is(err, capsule.ErrInvalidPath) {
+				status = http.StatusBadRequest
+			}
+			http.Error(w, err.Error(), status)
+			return
+		}
+		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasSuffix(strings.ToLower(target), ".html") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", capsule.BuildCSP(cfg.Capsules.ConnectHosts))
+		}
+		_, _ = w.Write(data)
+	})
+
+	mux.HandleFunc("PUT /capsules/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		rel := r.PathValue("path")
+		body, err := io.ReadAll(io.LimitReader(r.Body, 32*1024*1024))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		etag, err := deps.Capsules.Save(rel, body, r.Header.Get("If-Match"))
+		if errors.Is(err, capsule.ErrConflict) {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]any{"ok": false, "error": "ETag mismatch"})
+			return
+		}
+		if errors.Is(err, capsule.ErrInvalidPath) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		w.Header().Set("ETag", etag)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": rel, "bytes": len(body), "etag": etag})
+	})
+
+	// Fallback path-based plugin panel & API proxy (used on remote hosts where *.plugins.localhost is unavailable).
+	mux.HandleFunc("/plugins/{id}/panel/{rest...}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		servePluginRequest(w, r, deps, id, r.PathValue("rest"))
+	})
+
+	// Embedded React + Tailwind + react-grid-layout Web UI (SPA fallback to index.html).
+	webFS, _ := fs.Sub(web.FS, "dist")
+	fileServer := http.FileServer(http.FS(webFS))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		cleaned := strings.TrimPrefix(r.URL.Path, "/")
+		if cleaned == "" || cleaned == "index.html" {
+			serveMainIndexHTML(w, r, webFS, deps.Paths)
+			return
+		}
+		if _, err := fs.Stat(webFS, cleaned); err != nil {
+			// SPA fallback to localized index.html
+			serveMainIndexHTML(w, r, webFS, deps.Paths)
+			return
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+
+	// Top-level dispatcher: intercept <id>.plugins.localhost first so isolated plugin origins
+	// NEVER reach host /api/* routes!
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pluginID, ok := extractPluginSubdomain(r.Host); ok {
+			sub := strings.TrimPrefix(r.URL.Path, "/")
+			servePluginRequest(w, r, deps, pluginID, sub)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func buildWallCells(r *http.Request, deps Dependencies, cfg config.Config, locale string, forceRefresh bool) []Cell {
+	zh := strings.HasPrefix(strings.ToLower(locale), "zh")
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	allocMB := float64(m.Alloc) / (1024 * 1024)
+	sysMB := float64(m.Sys) / (1024 * 1024)
+
+	caps := deps.Capsules.List()
+	plugs := deps.Plugins.List(locale, requestBaseURL(r))
+	runningPlugs := deps.Plugins.RunningCount()
+
+	cells := []Cell{
+		{
+			ID:         "vitals.host",
+			Title:      i18n.T(locale, "status.host_vitals"),
+			Status:     "ok",
+			Summary:    fmt.Sprintf("Go %.1f MB · %d CPUs · %d goroutines", allocMB, runtime.NumCPU(), runtime.NumGoroutine()),
+			UpdatedAt:  nowISO,
+			Href:       "",
+			Zone:       "status",
+			Order:      10,
+			Enabled:    true,
+			StaleAfter: 60,
+			Source:     "vitals",
+			Staleness:  "fresh",
+			Blocks: []CellBlock{
+				{Label: pickZh(zh, "Go 堆", "Heap"), Value: fmt.Sprintf("%.1f MB", allocMB), Tone: "ok"},
+				{Label: pickZh(zh, "系统", "Sys"), Value: fmt.Sprintf("%.1f MB", sysMB)},
+				{Label: "CPU", Value: fmt.Sprintf("%d", runtime.NumCPU())},
+				{Label: pickZh(zh, "协程", "Goroutines"), Value: fmt.Sprintf("%d", runtime.NumGoroutine())},
+			},
+		},
+		{
+			ID:         "plugins.gateway",
+			Title:      i18n.T(locale, "status.plugins"),
+			Status:     "ok",
+			Summary:    i18n.T(locale, "status.plugins_summary", len(plugs), runningPlugs),
+			UpdatedAt:  nowISO,
+			Href:       "",
+			Zone:       "status",
+			Order:      20,
+			Enabled:    true,
+			StaleAfter: 60,
+			Source:     "plugins",
+			Staleness:  "fresh",
+			Detail: func() []CellDetailItem {
+				var items []CellDetailItem
+				for _, p := range plugs {
+					state := pickZh(zh, "休眠", "idle")
+					if p.Running {
+						state = pickZh(zh, "运行中", "running")
+					}
+					items = append(items, CellDetailItem{
+						Text:        fmt.Sprintf("%s (%s)", p.Name, state),
+						Href:        p.PanelURL,
+						Description: p.Description,
+					})
+				}
+				return items
+			}(),
+		},
+		{
+			ID:         "capsules.library",
+			Title:      i18n.T(locale, "status.capsules"),
+			Status:     "ok",
+			Summary:    i18n.T(locale, "status.capsules_summary", len(caps)),
+			UpdatedAt:  nowISO,
+			Href:       "",
+			Zone:       "status",
+			Order:      30,
+			Enabled:    true,
+			StaleAfter: 60,
+			Source:     "capsules",
+			Staleness:  "fresh",
+			Detail: func() []CellDetailItem {
+				var items []CellDetailItem
+				for _, c := range caps {
+					items = append(items, CellDetailItem{
+						Text:        c.Name,
+						Href:        c.URL,
+						Description: c.Path,
+					})
+				}
+				return items
+			}(),
+		},
+	}
+
+	// User-declared cards from ihub.yaml
+	for idx, card := range cfg.Wall.Cards {
+		id := card.ID
+		if id == "" {
+			id = fmt.Sprintf("card.%d", idx+1)
+		}
+		cells = append(cells, Cell{
+			ID:         "card." + strings.TrimPrefix(id, "card."),
+			Title:      card.Title,
+			Status:     "ok",
+			Summary:    card.Subtitle,
+			UpdatedAt:  nowISO,
+			Href:       card.URL,
+			Zone:       "status",
+			Order:      50 + idx,
+			Enabled:    true,
+			StaleAfter: 300,
+			Source:     "wall",
+			Staleness:  "fresh",
+			Icon:       card.Icon,
+		})
+	}
+
+	// SWR plugin tiles (single or multi-cell batch with full rich presentation passthrough)
+	for idx, tile := range deps.Plugins.GetAllTiles(r.Context(), locale, forceRefresh) {
+		var srcErr *CellSourceError
+		if tile.SourceError != nil && tile.SourceError.Message != "" {
+			srcErr = &CellSourceError{Message: tile.SourceError.Message, Hint: tile.SourceError.Hint}
+		} else if tile.Error != "" {
+			srcErr = &CellSourceError{Message: tile.Error, Hint: ""}
+		}
+		staleness := "fresh"
+		if tile.Stale {
+			staleness = "stale"
+		}
+		cellID := tile.ID
+		if cellID == "" {
+			cellID = fmt.Sprintf("plugin.%s.%s", tile.PluginID, tile.TileID)
+		}
+		zone := tile.Zone
+		if zone != "todo" {
+			zone = "status"
+		}
+		order := tile.Order
+		if order <= 0 {
+			order = 100 + idx
+		}
+		staleAfter := tile.StaleAfter
+		if staleAfter <= 0 {
+			staleAfter = 60
+		}
+		source := tile.Source
+		if source == "" {
+			source = tile.PluginID
+		}
+		var detail []CellDetailItem
+		if len(tile.Detail) > 0 {
+			detail = make([]CellDetailItem, len(tile.Detail))
+			for i, d := range tile.Detail {
+				detail[i] = CellDetailItem{
+					Text:        d.Text,
+					Href:        d.Href,
+					Icon:        d.Icon,
+					Description: d.Description,
+					HrefLAN:     d.HrefLAN,
+					HrefWAN:     d.HrefWAN,
+				}
+			}
+		}
+		var blocks []CellBlock
+		if len(tile.Blocks) > 0 {
+			blocks = make([]CellBlock, len(tile.Blocks))
+			for i, b := range tile.Blocks {
+				blocks[i] = CellBlock{
+					Label:     b.Label,
+					Value:     b.Value,
+					Tone:      b.Tone,
+					ValueOnly: b.ValueOnly,
+				}
+			}
+		}
+		var embed *CellEmbed
+		if tile.Embed != nil && tile.Embed.HTML != "" {
+			embed = &CellEmbed{
+				HTML:   tile.Embed.HTML,
+				Height: tile.Embed.Height,
+				Data:   tile.Embed.Data,
+			}
+		}
+		cells = append(cells, Cell{
+			ID:          cellID,
+			Title:       tile.Title,
+			Status:      tile.Status,
+			Summary:     tile.Summary,
+			UpdatedAt:   time.Unix(tile.UpdatedAt, 0).UTC().Format(time.RFC3339),
+			Href:        tile.Href,
+			Zone:        zone,
+			Order:       order,
+			Enabled:     true,
+			StaleAfter:  staleAfter,
+			Source:      source,
+			Staleness:   staleness,
+			SourceError: srcErr,
+			Detail:      detail,
+			Blocks:      blocks,
+			MaxBlocks:   tile.MaxBlocks,
+			Icon:        tile.Icon,
+			Variant:     tile.Variant,
+			Embed:       embed,
+			Abbr:        tile.Abbr,
+		})
+	}
+
+	return cells
+}
+
+// resolveOpenTarget maps a narrow launcher open request to a safe system-browser URL.
+// Never accepts file://, javascript: or custom schemes; relative links are pinned to loopback.
+func resolveOpenTarget(reqBase, tool, path, rawURL string) (string, error) {
+	base := "http://127.0.0.1:8790"
+	if u, err := url.Parse(reqBase); err == nil && u.Hostname() != "" {
+		port := u.Port()
+		if port != "" {
+			base = "http://127.0.0.1:" + port
+		}
+	}
+	switch {
+	case strings.TrimSpace(tool) != "":
+		t := strings.TrimSpace(tool)
+		switch t {
+		case "dashboard":
+			return base + "/", nil
+		case "settings":
+			return base + "/?view=settings", nil
+		}
+		if len(t) > 64 || strings.ContainsAny(t, "/\\ \r\n\t") {
+			return "", errors.New("invalid tool id")
+		}
+		return base + "/?tool=" + url.QueryEscape(t), nil
+	case strings.TrimSpace(path) != "":
+		p := strings.TrimSpace(path)
+		if !strings.HasPrefix(p, "/capsules/") && !strings.HasPrefix(p, "/?") {
+			return "", errors.New("only relative /capsules/ or /? paths are allowed")
+		}
+		return base + p, nil
+	case strings.TrimSpace(rawURL) != "":
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return "", errors.New("only http:// or https:// URLs may be opened")
+		}
+		return u.String(), nil
+	default:
+		return base + "/", nil
+	}
+}
+
+func applySettingUpdate(doc *yaml.Node, key string, val any) error {
+	encode := func(v any) (*yaml.Node, error) {
+		var n yaml.Node
+		if err := n.Encode(v); err != nil {
+			return nil, err
+		}
+		return &n, nil
+	}
+	switch key {
+	case "locale", "ui_language":
+		if s, ok := val.(string); ok {
+			return config.SetYAMLPath(doc, []string{"locale"}, scalarNode(s))
+		}
+	case "skin":
+		if s, ok := val.(string); ok {
+			return config.SetYAMLPath(doc, []string{"wall", "skin"}, scalarNode(s))
+		}
+	case "theme":
+		if s, ok := val.(string); ok {
+			return config.SetYAMLPath(doc, []string{"wall", "theme"}, scalarNode(s))
+		}
+	case "app_name":
+		if s, ok := val.(string); ok {
+			return config.SetYAMLPath(doc, []string{"app_name"}, scalarNode(s))
+		}
+	case "hotkey", "hotkeys.toggle_panel":
+		if s, ok := val.(string); ok {
+			return config.SetYAMLPath(doc, []string{"launcher", "hotkey"}, scalarNode(s))
+		}
+	case "idle_destroy_seconds", "launcher.idle_destroy_seconds":
+		if f, ok := val.(float64); ok && f > 0 {
+			n, err := encode(int(f))
+			if err != nil {
+				return err
+			}
+			return config.SetYAMLPath(doc, []string{"launcher", "idle_destroy_seconds"}, n)
+		}
+	case "sidebar_open_on_start":
+		if b, ok := val.(bool); ok {
+			n, err := encode(b)
+			if err != nil {
+				return err
+			}
+			return config.SetYAMLPath(doc, []string{"launcher", "sidebar_open_on_start"}, n)
+		}
+	case "favorite_tools":
+		n, err := encode(val)
+		if err != nil {
+			return err
+		}
+		return config.SetYAMLPath(doc, []string{"launcher", "favorite_tools"}, n)
+	case "recent_tools":
+		n, err := encode(val)
+		if err != nil {
+			return err
+		}
+		return config.SetYAMLPath(doc, []string{"launcher", "recent_tools"}, n)
+	case "panel_isolation":
+		if s, ok := val.(string); ok && (s == "subdomain" || s == "off") {
+			return config.SetYAMLPath(doc, []string{"plugins", "panel_isolation"}, scalarNode(s))
+		}
+	}
+	return nil
+}
+
+func servePluginRequest(w http.ResponseWriter, r *http.Request, deps Dependencies, id, sub string) {
+	if err := plugin.ValidateID(id); err != nil {
+		http.Error(w, "invalid plugin id", http.StatusBadRequest)
+		return
+	}
+	cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+	locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+
+	// Backend API routes under /api/* or /tile or /health proxy directly to the plugin process.
+	if strings.HasPrefix(sub, "api/") || sub == "api" || sub == "tile" || sub == "health" {
+		deps.Plugins.ProxyRequest(w, r, id, "/"+sub, locale)
+		return
+	}
+
+	// Otherwise serve static panel assets with strict CSP.
+	filePath, err := deps.Plugins.ResolvePanelFile(id, sub)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", plugin.PanelCSP())
+	w.Header().Set("Cache-Control", "no-store")
+	servePluginPanelFile(w, r, filePath, normalizeHTMLLang(locale))
+}
+
+func isolatedOriginGuard(paths config.Paths, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !requestOriginAllowed(r) {
+			cfg, _, _ := config.LoadFrom(paths.ConfigFile)
+			locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"ok":    false,
+				"code":  "origin_denied",
+				"error": i18n.T(locale, "err.origin_denied"),
+			})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func extractPluginSubdomain(hostHeader string) (string, bool) {
+	host := strings.ToLower(strings.TrimSpace(hostHeader))
+	if idx := strings.LastIndex(host, ":"); idx > 0 {
+		host = host[:idx]
+	}
+	const suffix = ".plugins.localhost"
+	if !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(host, suffix)
+	if id == "" || strings.Contains(id, ".") {
+		return "", false
+	}
+	return id, true
+}
+
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if r.Host == "" {
+		return ""
+	}
+	return scheme + "://" + r.Host
+}
+
+func pickZh(zh bool, zhText, enText string) string {
+	if zh {
+		return zhText
+	}
+	return enText
+}
+
+func scalarNode(val string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

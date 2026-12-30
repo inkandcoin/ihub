@@ -1,0 +1,437 @@
+//go:build !server
+
+package launcher
+
+import (
+	_ "embed"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/inkandcoin/ihub/internal/config"
+	"github.com/inkandcoin/ihub/internal/i18n"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+)
+
+//go:embed tray-template.png
+var trayTemplateIcon []byte
+
+// DesktopCallbacks returns window lifecycle callbacks bound to the running Wails app.
+type DesktopCallbacks struct {
+	OpenWall            func()
+	CloseWall           func()
+	OpenWidget          func()
+	OpenLauncher        func()
+	HideLauncher        func()
+	SetLauncherPinned   func(bool)
+	SetWidgetAlwaysOnTop func(bool)
+}
+
+// RunDesktop starts the zero-cgo Wails v3 hybrid desktop app (Scheme A):
+//   - Resident layer (0 WebView): SystemTray + GlobalShortcut + local net/http server (~26-36 MiB)
+//   - Launcher NSPanel WebView: hides on Esc/blur for 0ms repeat open, auto-destroys after idle TTL
+//   - Wall WebView: created on demand, destroyed immediately on close
+func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCallbacks) http.Handler) error {
+	ln, err := listenLocalWithFallback(cfg.Server.Host, cfg.Server.Port)
+	if err != nil {
+		return err
+	}
+	baseURL := "http://" + ln.Addr().String()
+
+	var (
+		mu            sync.Mutex
+		app           *application.App
+		widgetWin     *application.WebviewWindow
+		aotItem       *application.MenuItem
+		launcherWin   *application.WebviewWindow
+		idleTimer     *time.Timer
+		idleThreshold = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
+		launcherPinned bool
+	)
+	if idleThreshold <= 0 {
+		idleThreshold = 180 * time.Second
+	}
+
+	cancelIdleTimerLocked := func() {
+		if idleTimer != nil {
+			idleTimer.Stop()
+			idleTimer = nil
+		}
+	}
+
+	scheduleLauncherDestroyLocked := func() {
+		cancelIdleTimerLocked()
+		idleTimer = time.AfterFunc(idleThreshold, func() {
+			mu.Lock()
+			w := launcherWin
+			if w == nil || w.IsVisible() {
+				mu.Unlock()
+				return
+			}
+			launcherWin = nil
+			launcherPinned = false
+			idleTimer = nil
+			mu.Unlock()
+			w.Close()
+			runtime.GC()
+		})
+	}
+
+	var openBrowserWall func()
+	var openOrFocusWidget func()
+	var closeWidget func()
+	var toggleLauncher func()
+	var hideLauncher func()
+	var setWidgetAlwaysOnTop func(bool)
+
+	stateFile := filepath.Join(config.ResolveRoot(), "state", "widget-window.json")
+	widgetState := loadWidgetState(stateFile)
+	boundsSeq := 0
+
+	openBrowserWall = func() {
+		OpenExternalURL(baseURL + "/")
+	}
+
+	persistBoundsDebounced := func(w *application.WebviewWindow) {
+		mu.Lock()
+		boundsSeq++
+		seq := boundsSeq
+		mu.Unlock()
+		time.AfterFunc(350*time.Millisecond, func() {
+			b := w.Bounds()
+			if b.Width < 200 || b.Height < 200 {
+				return
+			}
+			mu.Lock()
+			if widgetWin != w || boundsSeq != seq {
+				mu.Unlock()
+				return
+			}
+			widgetState.X, widgetState.Y = b.X, b.Y
+			widgetState.Width, widgetState.Height = b.Width, b.Height
+			widgetState.HasPosition = true
+			st := widgetState
+			mu.Unlock()
+			_ = saveWidgetState(stateFile, st)
+		})
+	}
+
+	openOrFocusWidget = func() {
+		mu.Lock()
+		if widgetWin != nil {
+			w := widgetWin
+			mu.Unlock()
+			w.Show()
+			w.Focus()
+			return
+		}
+		if app == nil {
+			mu.Unlock()
+			return
+		}
+		r := placeWidgetRect(widgetState, widgetWorkAreas())
+		title := cfg.Wall.Title
+		if title == "" {
+			title = "ihub"
+		}
+		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:            "widget-wall",
+			Title:           title + " · 浮窗",
+			Width:           r.Width,
+			Height:          r.Height,
+			X:               r.X,
+			Y:               r.Y,
+			InitialPosition: application.WindowXY,
+			MinWidth:        380,
+			MinHeight:       320,
+			AlwaysOnTop:     widgetState.AlwaysOnTop,
+			URL:             baseURL + "/?widget=1",
+		})
+		widgetWin = w
+		mu.Unlock()
+
+		// Apply exact outer frame bounds: NewWithOptions sizes contentRect, whereas Bounds()
+		// reports frame size; SetBounds uses setFrame and round-trips without titlebar drift.
+		w.SetBounds(application.Rect{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height})
+
+		w.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
+			persistBoundsDebounced(w)
+		})
+		w.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) {
+			persistBoundsDebounced(w)
+		})
+		w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+			mu.Lock()
+			if widgetWin == w {
+				widgetWin = nil
+			}
+			mu.Unlock()
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				runtime.GC()
+			}()
+		})
+	}
+
+	closeWidget = func() {
+		mu.Lock()
+		w := widgetWin
+		widgetWin = nil
+		mu.Unlock()
+		if w != nil {
+			b := w.Bounds()
+			if b.Width >= 200 && b.Height >= 200 {
+				mu.Lock()
+				widgetState.X, widgetState.Y = b.X, b.Y
+				widgetState.Width, widgetState.Height = b.Width, b.Height
+				widgetState.HasPosition = true
+				st := widgetState
+				mu.Unlock()
+				_ = saveWidgetState(stateFile, st)
+			}
+			w.Close()
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				runtime.GC()
+			}()
+		}
+	}
+
+	showLauncher := func() {
+		mu.Lock()
+		if launcherWin != nil {
+			w := launcherWin
+			if w.IsVisible() {
+				mu.Unlock()
+				w.Focus()
+				return
+			}
+			cancelIdleTimerLocked()
+			mu.Unlock()
+			w.Show()
+			w.Focus()
+			return
+		}
+		if app == nil {
+			mu.Unlock()
+			return
+		}
+		cancelIdleTimerLocked()
+		launcherPinned = false
+		// Blur hiding is handled by our own listener so pin can suspend it dynamically.
+		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:            "launcher",
+			Title:           "ihub Launcher",
+			Width:           680,
+			Height:          460,
+			Frameless:       true,
+			AlwaysOnTop:     true,
+			HideOnFocusLost: false,
+			HideOnEscape:    true,
+			URL:             baseURL + "/?view=launcher",
+			BackgroundType:  application.BackgroundTypeTranslucent,
+			Mac: application.MacWindow{
+				Backdrop:    application.MacBackdropTranslucent,
+				WindowClass: application.MacWindowClassPanel,
+				PanelPreferences: application.MacPanelPreferences{
+					FloatingPanel:          true,
+					NonActivating:          true,
+					BecomesKeyOnlyIfNeeded: false,
+				},
+				CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+					application.MacWindowCollectionBehaviorFullScreenAuxiliary,
+			},
+		})
+		launcherWin = w
+		mu.Unlock()
+
+		// Make the freshly created panel visible and key so clicking outside resigns key and hides it.
+		w.Show()
+		w.Focus()
+
+		w.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) {
+			mu.Lock()
+			pinned := launcherPinned
+			mu.Unlock()
+			if !pinned {
+				w.Hide()
+			}
+		})
+		// Fallback for non-activating panel app-level deactivation (only active for this window instance).
+		cancelResignActive := app.Event.OnApplicationEvent(events.Mac.ApplicationWillResignActive, func(*application.ApplicationEvent) {
+			mu.Lock()
+			pinned := launcherPinned
+			stillCurrent := launcherWin == w
+			mu.Unlock()
+			if !pinned && stillCurrent {
+				w.Hide()
+			}
+		})
+		w.OnWindowEvent(events.Common.WindowHide, func(*application.WindowEvent) {
+			mu.Lock()
+			if launcherWin == w {
+				scheduleLauncherDestroyLocked()
+			}
+			mu.Unlock()
+		})
+		w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+			if cancelResignActive != nil {
+				cancelResignActive()
+			}
+			mu.Lock()
+			if launcherWin == w {
+				launcherWin = nil
+				launcherPinned = false
+				cancelIdleTimerLocked()
+			}
+			mu.Unlock()
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				runtime.GC()
+			}()
+		})
+	}
+
+	toggleLauncher = func() {
+		mu.Lock()
+		if launcherWin != nil {
+			w := launcherWin
+			if w.IsVisible() {
+				scheduleLauncherDestroyLocked()
+				mu.Unlock()
+				w.Hide()
+				return
+			}
+		}
+		mu.Unlock()
+		showLauncher()
+	}
+
+	setWidgetAlwaysOnTop = func(next bool) {
+		mu.Lock()
+		widgetState.AlwaysOnTop = next
+		st := widgetState
+		w := widgetWin
+		mu.Unlock()
+		_ = saveWidgetState(stateFile, st)
+		mu.Lock()
+		if aotItem != nil {
+			aotItem.SetChecked(next)
+		}
+		mu.Unlock()
+		if w != nil {
+			w.SetAlwaysOnTop(next)
+		}
+	}
+
+	handler := buildHandler(DesktopCallbacks{
+		OpenWall:            openBrowserWall,
+		CloseWall:           closeWidget,
+		OpenWidget:          openOrFocusWidget,
+		OpenLauncher:        showLauncher,
+		HideLauncher:        hideLauncher,
+		SetLauncherPinned: func(pinned bool) {
+			mu.Lock()
+			launcherPinned = pinned
+			mu.Unlock()
+		},
+		SetWidgetAlwaysOnTop: setWidgetAlwaysOnTop,
+	})
+
+	go func() {
+		log.Printf("[ihub] HTTP API & Web listening on %s", baseURL)
+		if err := http.Serve(ln, handler); err != nil {
+			log.Printf("[ihub] HTTP server stopped: %v", err)
+		}
+	}()
+
+	appName := cfg.AppName
+	if appName == "" {
+		appName = "ihub"
+	}
+	app = application.New(application.Options{
+		Name: appName,
+		Mac: application.MacOptions{
+			ActivationPolicy: application.ActivationPolicyAccessory,
+		},
+		Assets: application.AssetOptions{
+			Handler: handler,
+		},
+	})
+
+	hotkey := cfg.Launcher.Hotkey
+	if hotkey == "" {
+		hotkey = "Option+Shift+Space"
+	}
+
+	tray := app.SystemTray.New()
+	tray.SetTemplateIcon(trayTemplateIcon)
+	tray.SetTooltip(appName)
+	menu := app.Menu.New()
+	menu.Add(i18n.T(locale, "tray.toggle_launcher", hotkey)).OnClick(func(*application.Context) {
+		toggleLauncher()
+	})
+	menu.Add(i18n.T(locale, "tray.open_wall_browser")).OnClick(func(*application.Context) {
+		openBrowserWall()
+	})
+	menu.Add(i18n.T(locale, "tray.open_widget_wall")).OnClick(func(*application.Context) {
+		openOrFocusWidget()
+	})
+	mu.Lock()
+	initialAOT := widgetState.AlwaysOnTop
+	mu.Unlock()
+	aotItem = menu.AddCheckbox(i18n.T(locale, "tray.always_on_top"), initialAOT)
+	aotItem.OnClick(func(*application.Context) {
+		mu.Lock()
+		next := !widgetState.AlwaysOnTop
+		mu.Unlock()
+		setWidgetAlwaysOnTop(next)
+	})
+	menu.AddSeparator()
+	menu.Add(i18n.T(locale, "tray.quit")).OnClick(func(*application.Context) {
+		app.Quit()
+	})
+	tray.SetMenu(menu)
+	tray.OnClick(func() {
+		toggleLauncher()
+	})
+
+	if err := app.GlobalShortcut.Register(hotkey, toggleLauncher); err != nil {
+		log.Printf("[ihub] failed to register global shortcut %q: %v", hotkey, err)
+	}
+
+	if cfg.Launcher.ShowOnStart {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			toggleLauncher()
+		}()
+	}
+
+	return app.Run()
+}
+
+// RunServer serves the unified HTTP handler directly in foreground (non-server build fallback).
+func RunServer(host string, port int, handler http.Handler) error {
+	addr := fmt.Sprintf("%s:%d", host, port)
+	log.Printf("[ihub] headless HTTP listening on http://%s", addr)
+	return http.ListenAndServe(addr, handler)
+}
+
+func listenLocalWithFallback(host string, port int) (net.Listener, error) {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	for _, p := range []int{port, port + 1, 0} {
+		ln, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, p))
+		if err == nil {
+			return ln, nil
+		}
+	}
+	return nil, fmt.Errorf("failed to bind local HTTP listener on %s", host)
+}

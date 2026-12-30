@@ -1,0 +1,29 @@
+{
+  "id": "hello-world",
+  "version": "0.1.0",
+  "name": {
+    "en": "Hello World",
+    "zh-CN": "你好世界"
+  },
+  "description": {
+    "en": "Pure-Go reference plugin demonstrating UDS/TCP transport, X-IHub-Token auth, SSE and isolated panel",
+    "zh-CN": "纯 Go 参考插件：演示 UDS/TCP 传输、X-IHub-Token 认证、SSE 与独立面板"
+  },
+  "command": [
+    "./hello-world"
+  ],
+  "transport": "auto",
+  "panel": "panel",
+  "cache_ttl_seconds": 30,
+  "idle_timeout_seconds": 60,
+  "tiles": [
+    {
+      "id": "greeting",
+      "title": {
+        "en": "Hello Plugin",
+        "zh-CN": "示例插件"
+      },
+      "path": "/tile"
+    }
+  ]
+}

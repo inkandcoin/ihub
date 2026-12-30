@@ -1,0 +1,12 @@
+# Build outputs
+/bin/
+/build/
+/dist/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+*.log
+.DS_Store
+
+# Example plugin local binary
+/examples/plugins/hello-world/hello-world

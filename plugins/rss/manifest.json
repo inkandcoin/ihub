@@ -1,0 +1,31 @@
+{
+  "id": "rss",
+  "version": "0.1.0",
+  "name": {
+    "en": "RSS feeds",
+    "zh-CN": "RSS 订阅"
+  },
+  "description": {
+    "en": "Subscribe to RSS / Atom feeds and show the latest headlines on the wall",
+    "zh-CN": "订阅 RSS / Atom 源，在信息墙上展示最新标题与摘要"
+  },
+  "command": [
+    "./rss"
+  ],
+  "transport": "auto",
+  "cache_ttl_seconds": 120,
+  "idle_timeout_seconds": 120,
+  "api_prefixes": [
+    "/api/rss"
+  ],
+  "tiles": [
+    {
+      "id": "cells",
+      "title": {
+        "en": "RSS feeds",
+        "zh-CN": "RSS 订阅"
+      },
+      "path": "/tile/cells"
+    }
+  ]
+}

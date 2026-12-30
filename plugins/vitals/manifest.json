@@ -1,0 +1,31 @@
+{
+  "id": "vitals",
+  "version": "0.1.0",
+  "name": {
+    "en": "Vitals",
+    "zh-CN": "本机体检"
+  },
+  "description": {
+    "en": "Local CPU, memory, disk, network, battery, processes, listening ports and Docker cards",
+    "zh-CN": "本机 CPU、内存、磁盘、网络、电池、进程、监听端口与 Docker 状态卡片"
+  },
+  "command": [
+    "./vitals"
+  ],
+  "transport": "auto",
+  "cache_ttl_seconds": 15,
+  "idle_timeout_seconds": 120,
+  "api_prefixes": [
+    "/api/vitals"
+  ],
+  "tiles": [
+    {
+      "id": "cells",
+      "title": {
+        "en": "Vitals",
+        "zh-CN": "本机体检"
+      },
+      "path": "/tile/cells"
+    }
+  ]
+}
