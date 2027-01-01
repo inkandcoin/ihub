@@ -19,3 +19,8 @@ func ScanApps() []AppEntry {
 func LaunchApp(_ string) error {
 	return errors.New("app launching is unsupported on this platform")
 }
+
+// AppIconPNG is only supported on macOS.
+func AppIconPNG(_ string) ([]byte, error) {
+	return nil, errors.New("app icons are unsupported on this platform")
+}

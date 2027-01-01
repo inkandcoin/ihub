@@ -46,12 +46,13 @@ export const desktopBridge = {
     try {
       const res = await fetch(apiUrl('/api/apps'))
       if (!res.ok) return []
-      const data = (await res.json()) as { apps?: Array<{ name: string; path: string }> }
+      const data = (await res.json()) as { apps?: Array<{ name: string; path: string; icon?: string }> }
       return (data.apps ?? []).map((a) => ({
         id: a.path,
         name: a.name,
         display_name: a.name,
         path: a.path,
+        icon: a.icon || apiUrl(`/api/apps/icon?path=${encodeURIComponent(a.path)}`),
       }))
     } catch {
       return []
