@@ -1,6 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { desktopBridge, formatHotkey, isNativeLauncherView, type MacApp } from '../desktopBridge'
 import { capsules as vaultCapsulesApi, api, type CommandRunResult, type VaultCapsule } from '../api'
+import { apiUrl } from '../backendUrl'
+import {
+  extractCommandListItems,
+  type CommandListItem,
+} from '../commandResult'
 import {
   activeSlot,
   commandCandidate,
@@ -16,6 +21,8 @@ import { fuzzyMatch } from '../searchUtils'
 import { Icon } from './icons/Icon'
 import { isImageIcon, ToolIcon } from './icons/ToolIcon'
 import { useI18n } from '../i18n'
+import QuickPanelHost from './QuickPanelHost'
+import { buildStagePayload } from '../quickPanelBridge'
 
 export interface BuiltinToolItem {
   id: string
@@ -28,11 +35,17 @@ export interface BuiltinToolItem {
   status?: string
   /** Launcher-runnable command declared by this tool (`faces.cli.command`), when it has one */
   command?: string
+  /** Direct full-panel URL (plugin isolated origin or /plugins/<id>/panel/) */
+  panel?: string
+  /** Optional compact launcher quick-panel HTML URL */
+  quick_panel?: string
 }
 
 interface LauncherProps {
   builtinTools: BuiltinToolItem[]
   onSelectTool: (toolId: string, initialQuery?: string) => void
+  /** True while a built-in overlay covers the launcher: suspend global key/focus handlers */
+  suspended?: boolean
   onClose?: () => void
   isPinned?: boolean
   onTogglePin?: () => void
@@ -84,6 +97,8 @@ type SearchItem =
       app_icon?: string
       tool: BuiltinToolItem
       queryArg?: string
+      /** Declared CLI command merged into this tool row (deduplicated main list) */
+      commandEntry?: LauncherCommand
     }
   | {
       /** Library HTML capsule (.html found in capsules_dir; no manifest, see docs/vault-apps.md) */
@@ -154,6 +169,7 @@ export function vaultCapsuleTitle(capsule: VaultCapsule): string {
 export default function Launcher({
   builtinTools,
   onSelectTool,
+  suspended = false,
   onClose,
   isPinned,
   onTogglePin,
@@ -182,19 +198,37 @@ export default function Launcher({
   /** The last command run: its captured output and exit code (null = no result panel) */
   const [result, setResult] = useState<CommandRunResult | null>(null)
   const [showRawJSON, setShowRawJSON] = useState(false)
+  const [listIndex, setListIndex] = useState(0)
+  const [copiedListIndex, setCopiedListIndex] = useState<number | null>(null)
   const [copiedOutput, setCopiedOutput] = useState(false)
   const [running, setRunning] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const suspendedRef = useRef(suspended)
+  suspendedRef.current = suspended
   const listRef = useRef<HTMLDivElement>(null)
+  const resultListRef = useRef<HTMLDivElement>(null)
   /** True while an IME is composing (see handleKeyDown: the native flag is unreliable in WKWebView) */
   const composingRef = useRef(false)
   /** Shown in the footer when Enter was swallowed because the IME still claims to be composing */
   const [imeBlocked, setImeBlocked] = useState(false)
+  /** Unified command-bar stage: non-null mounts a plugin quick panel below the persistent bar. */
+  const [stageTool, setStageTool] = useState<BuiltinToolItem | null>(null)
+  const stageToolRef = useRef<BuiltinToolItem | null>(null)
+  stageToolRef.current = stageTool
+  const stageKindRef = useRef<'command' | 'free'>('command')
+  const [submitNonce, setSubmitNonce] = useState(0)
+  const [navSignal, setNavSignal] = useState<{ nonce: number; dir: 1 | -1 } | undefined>(undefined)
+  const [imeComposing, setImeComposing] = useState(false)
 
   // Editing the line makes the previous output stale: collapse it as soon as the text changes.
   useEffect(() => {
     setResult(null)
   }, [query])
+
+  useEffect(() => {
+    setListIndex(0)
+    setCopiedListIndex(null)
+  }, [result])
 
   useEffect(() => {
     let active = true
@@ -247,7 +281,7 @@ export default function Launcher({
   useEffect(() => {
     if (!result) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (suspendedRef.current || e.key !== 'Escape' || e.defaultPrevented) return
       // The input has its own handler: it closes the panel and **keeps** the line (so the command can
       // be re-run). Handling it here too would clear the query as well — the panel would close and
       // the command line would vanish in one keystroke.
@@ -265,12 +299,20 @@ export default function Launcher({
     inputRef.current?.select()
   }, [])
 
+  // Returning from a quick panel: input stayed mounted underneath — restore focus.
+  useEffect(() => {
+    if (!suspended) requestAnimationFrame(() => inputRef.current?.focus())
+  }, [suspended])
+
   // Re-showing a hidden native launcher window should land the cursor back in the
   // search box even though React stays mounted and mount effects do not re-run.
   useEffect(() => {
     if (!isNativeLauncherView()) return
     const onFocus = () => {
-      requestAnimationFrame(() => inputRef.current?.focus())
+      if (suspendedRef.current) return
+      requestAnimationFrame(() => {
+        if (!suspendedRef.current) inputRef.current?.focus()
+      })
     }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
@@ -309,6 +351,7 @@ export default function Launcher({
     setQuery('')
     setResult(null)
     setOpenError('')
+    setStageTool(null)
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [resetNonce])
 
@@ -337,6 +380,72 @@ export default function Launcher({
   // after an exact command name (`zdic ` / `memos new 今天`), i.e. the user is passing arguments.
   const parsedCommand = useMemo(() => parseCommandLine(query, commands), [query, commands])
   const inCommandMode = parsedCommand !== null && /\s/.test(query)
+
+  const toolForCommand = useCallback((cmd: LauncherCommand): BuiltinToolItem | null => {
+    return (
+      builtinTools.find((tl) => tl.id === cmd.tool && tl.quick_panel) ??
+      builtinTools.find((tl) => tl.quick_panel && tl.command === cmd.command) ??
+      null
+    )
+  }, [builtinTools])
+
+  const closeStage = useCallback(() => {
+    stageKindRef.current = 'command'
+    setStageTool(null)
+    setQuery('')
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [])
+
+  const openStageForTool = useCallback((tool: BuiltinToolItem) => {
+    const linked = commands.find((c) => c.tool === tool.id || (tool.command && c.command === tool.command))
+    setResult(null)
+    setOpenError('')
+    if (linked) {
+      stageKindRef.current = 'command'
+      setStageTool(tool)
+      setQuery(`${linked.command} `)
+    } else {
+      stageKindRef.current = 'free'
+      setStageTool(tool)
+      setQuery('')
+    }
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [commands])
+
+  // Typing `command + Space` for a quick-panel plugin activates its stage automatically.
+  useEffect(() => {
+    if (inCommandMode && parsedCommand && stageKindRef.current !== 'free') {
+      const matchedTool = toolForCommand(parsedCommand.command)
+      if (matchedTool) {
+        stageKindRef.current = 'command'
+        setStageTool((prev) => (prev?.id === matchedTool.id ? prev : matchedTool))
+        setResult(null)
+      }
+    }
+  }, [inCommandMode, parsedCommand, toolForCommand])
+
+  // Deleting the chip / leaving command mode unmounts a command-driven stage.
+  useEffect(() => {
+    if (!inCommandMode && stageTool && stageKindRef.current === 'command') {
+      setStageTool(null)
+    }
+  }, [inCommandMode, stageTool])
+
+  const resultCommandEntry = result
+    ? commands.find((entry) => entry.command === result.command)
+    : undefined
+  const resultRenderMode = result
+    ? resultCommandEntry?.subcommands.find((s) => s.name === result.sub)?.render ||
+      resultCommandEntry?.render ||
+      ''
+    : ''
+  const resultPanelUrl = resultCommandEntry?.panel || parsedCommand?.command.panel || ''
+  /** Non-null when `render: "list"` produced a valid list payload (null/undefined = plain <pre>). */
+  const listResultItems = useMemo(() => {
+    if (!result || !result.ok || showRawJSON || resultRenderMode !== 'list') return null
+    return extractCommandListItems(result.data)
+  }, [result, showRawJSON, resultRenderMode])
+  const showListResult = listResultItems !== null
 
   /** Favorites first (user order), then recent (most recent first), then the rest in /api/tools order */
   const orderedBuiltinTools = useMemo(() => {
@@ -447,35 +556,54 @@ export default function Launcher({
       })
     }
 
-    // Command candidates: an exact command name typed (no space yet) first, then prefix matches.
-    // A command never "wins" the list by accident — the row is just a door into command mode.
-    // (In command mode the row was already pushed above; implicit fallback keeps going.)
+    const commandForTool = (tool: BuiltinToolItem) =>
+      commands.find((entry) => entry.tool === tool.id) ??
+      (tool.command ? commands.find((entry) => entry.command === tool.command) : undefined)
+
+    const matchingTools = orderedBuiltinTools.filter((tool) => {
+      const linked = commandForTool(tool)
+      return fuzzyMatch(
+        tool.name,
+        q,
+        `${tool.keywords} ${tool.description} ${linked?.command ?? ''} ${tool.command ?? ''}`,
+      )
+    })
+
+    // Command candidates: merged into their matching tool row below (one row per plugin).
+    // Standalone command rows are only emitted when no matching tool row will carry the command.
     if (!inCommandMode) {
+      const candidates: ParsedCommand[] = []
       if (parsedCommand) {
-        items.push(commandRow(parsedCommand))
+        candidates.push(parsedCommand)
       } else {
         for (const candidate of commandCandidate(q, commands)) {
           const parsed = parseCommandLine(candidate.command, commands)
-          if (parsed) items.push(commandRow(parsed))
+          if (parsed) candidates.push(parsed)
         }
+      }
+      for (const parsed of candidates) {
+        const merged = matchingTools.some(
+          (tool) => commandForTool(tool)?.command === parsed.command.command,
+        )
+        if (!merged) items.push(commandRow(parsed))
       }
     }
 
     // Built-in tools: favorites / recent first, then the rest (both in search and on an empty query)
-    for (const tool of orderedBuiltinTools) {
-      if (fuzzyMatch(tool.name, q, tool.keywords + ' ' + tool.description)) {
-        items.push({
-          type: 'builtin_tool',
-          id: `tool_${tool.id}`,
-          title: tool.name,
-          subtitle: `${tool.description} · ${tool.status ?? t('launcher.ready')}${
-            tool.command ? ` · ␣ ${t('launcher.commandArguments')}` : ''
-          }`,
-          icon: tool.icon,
-          app_icon: tool.app_icon,
-          tool,
-        })
-      }
+    for (const tool of matchingTools) {
+      const linked = commandForTool(tool)
+      items.push({
+        type: 'builtin_tool',
+        id: `tool_${tool.id}`,
+        title: tool.name,
+        subtitle: `${tool.description} · ${tool.status ?? t('launcher.ready')}${
+          linked ? ` · Tab ${t('launcher.commandArguments')}` : ''
+        }`,
+        icon: tool.icon,
+        app_icon: tool.app_icon,
+        tool,
+        ...(linked ? { commandEntry: linked } : {}),
+      })
     }
 
     // 3. Library HTML capsules (capsules_dir is auto-scanned: dropped in = appears, deleted = gone)
@@ -527,12 +655,32 @@ export default function Launcher({
     }
   }, [selectedIndex])
 
+  useEffect(() => {
+    if (!resultListRef.current) return
+    const activeEl = resultListRef.current.querySelector<HTMLElement>('[data-selected="true"]')
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest' })
+  }, [listIndex])
+
   // Settled command segments (command + fully spelled subcommand) become chips; the rest is one
   // argument field. Derived from `query` — the text stays the only source of truth.
   const cmdParts = useMemo(
     () => (inCommandMode && parsedCommand ? splitCommandLine(query, parsedCommand) : null),
     [inCommandMode, parsedCommand, query],
   )
+
+  const hasCompletionRows = matchedItems.some((i) => i.type === 'command_sub' || i.type === 'command_choice')
+  const stageArg = stageTool ? (cmdParts ? cmdParts.arg : query) : ''
+  const stagePayload = useMemo(() => {
+    if (!stageTool) return undefined
+    return buildStagePayload({
+      query: stageArg,
+      sub: parsedCommand?.sub?.name ?? '',
+      slots: parsedCommand?.slots.map((sl) => ({ name: sl.name, value: sl.value })),
+      flags: parsedCommand?.flags.map((f) => ({ name: f.name, value: f.value })),
+      argv: parsedCommand?.argv ?? [],
+      ready: cmdParts ? Boolean(parsedCommand?.ready) : true,
+    })
+  }, [stageTool, stageArg, parsedCommand, cmdParts])
 
   const commandPlaceholder = useMemo(() => {
     if (!parsedCommand) return ''
@@ -590,6 +738,7 @@ export default function Launcher({
     if (composingRef.current && !e.nativeEvent.isComposing) {
       // The compositionend event was lost (some IMEs): let a "not composing" key self-heal it.
       composingRef.current = false
+      setImeComposing(false)
     }
     const composing = composingRef.current
     const forceRun = e.key === 'Enter' && (e.metaKey || e.ctrlKey)
@@ -598,6 +747,16 @@ export default function Launcher({
       return
     }
     if (imeBlocked) setImeBlocked(false)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (stageTool && !hasCompletionRows) {
+        e.preventDefault()
+        setNavSignal((prev) => ({
+          nonce: (prev?.nonce ?? 0) + 1,
+          dir: e.key === 'ArrowDown' ? 1 : -1,
+        }))
+        return
+      }
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setSelectedIndex((prev) => (matchedItems.length ? (prev + 1) % matchedItems.length : 0))
@@ -607,9 +766,22 @@ export default function Launcher({
         matchedItems.length ? (prev - 1 + matchedItems.length) % matchedItems.length : 0,
       )
     } else if (e.key === 'Enter') {
+      // Stage open: Enter submits to the stage (never also runs CLI text output).
+      if (stageTool) {
+        const item = matchedItems[selectedIndex]
+        if (item?.type === 'command_sub' || item?.type === 'command_choice') {
+          e.preventDefault()
+          setQuery(completeToken(query, item.name))
+          return
+        }
+        e.preventDefault()
+        setSubmitNonce((n) => n + 1)
+        return
+      }
+      if (showListResult) return // handled by the capture-phase list-result shortcut
       e.preventDefault()
       const item = matchedItems[selectedIndex]
-      // A subcommand / choice row completes the text; the command row runs the line.
+      // A subcommand / choice row completes the text; a standalone command row runs the line.
       if (item?.type === 'command_sub' || item?.type === 'command_choice') {
         setQuery(completeToken(query, item.name))
         return
@@ -624,16 +796,31 @@ export default function Launcher({
         // No match + Enter lands on the desktop
         onSelectTool('dashboard')
       }
+    } else if (e.key === 'Tab') {
+      const item = matchedItems[selectedIndex]
+      if (item?.type === 'command_sub' || item?.type === 'command_choice') {
+        e.preventDefault()
+        setQuery(completeToken(query, item.name))
+        return
+      }
+      const cmdName =
+        item?.type === 'command'
+          ? item.command.command
+          : item?.type === 'builtin_tool'
+            ? item.commandEntry?.command
+            : undefined
+      // Tab expands a row into command arguments; Space stays a plain character for multi-word search.
+      if (!inCommandMode && cmdName) {
+        e.preventDefault()
+        setQuery(`${cmdName} `)
+      }
     } else if (e.key === 'Escape') {
       e.preventDefault()
-      if (result) {
-        setResult(null)
-        requestAnimationFrame(() => inputRef.current?.focus())
-      } else if (query) {
-        setQuery('')
-      } else {
-        onClose?.()
-      }
+      handleEscape()
+    } else if (e.key === 'Backspace' && stageTool && (cmdParts ? cmdParts.arg === '' : !query)) {
+      e.preventDefault()
+      if (cmdParts && cmdParts.chips.length > 0) removeChip(cmdParts.chips.length - 1)
+      else closeStage()
     } else if (e.key === 'Backspace' && cmdParts && cmdParts.arg === '') {
       // The argument field is empty: delete the last settled segment as a whole (a chip disappears)
       e.preventDefault()
@@ -649,20 +836,51 @@ export default function Launcher({
         }
         return
       }
-      // Ordinary search: a space is a normal character (multi-word AND search, see searchUtils) —
-      // except when a command row is selected, where it is the same action as Enter:
-      // `memo` + space → `memos ` (arguments mode). Every other case keeps typing spaces.
-      const item = matchedItems[selectedIndex]
-      if (item?.type === 'command') {
-        e.preventDefault()
-        if (item.parsed.ready) void runCommand(item.parsed)
-        else setQuery(`${item.command.command} `)
-      }
+      // Ordinary search: Space is always a normal character (multi-word AND search, see searchUtils).
+      // Typing it right after an exact command name already flips `inCommandMode` on the next render;
+      // fuzzy-matched tool rows use Tab instead so spaces never interrupt English queries.
     } else if (onTogglePin && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
       e.preventDefault()
       onTogglePin()
     }
   }
+
+  /** Single source of truth for hierarchical Esc (native HideOnEscape is disabled). */
+  const handleEscape = useCallback(() => {
+    if (stageTool) {
+      const argText = cmdParts ? cmdParts.arg : query
+      if (argText) {
+        setQuery(cmdParts ? `${cmdParts.chips.join(' ')} ` : '')
+      } else {
+        closeStage()
+      }
+      return
+    }
+    if (result) {
+      setResult(null)
+      requestAnimationFrame(() => inputRef.current?.focus())
+      return
+    }
+    if (query) {
+      setQuery('')
+      return
+    }
+    onClose?.()
+  }, [stageTool, cmdParts, query, result, closeStage, onClose])
+
+  // Esc pressed on non-input launcher elements (buttons, chips, stage chrome): step down via handleEscape.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (suspendedRef.current || e.key !== 'Escape' || e.defaultPrevented) return
+      if (e.target === inputRef.current) return
+      const el = e.target instanceof Element ? e.target : null
+      if (el && !el.closest('[data-launcher]')) return
+      e.preventDefault()
+      handleEscape()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [handleEscape])
 
   /** Run one parsed command and keep its output in the result panel (never fake success). */
   const runCommand = async (parsed: ParsedCommand) => {
@@ -707,18 +925,129 @@ export default function Launcher({
   // and skips, so the command never runs twice.
   useEffect(() => {
     const onEnter = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.defaultPrevented) return
+      if (suspendedRef.current || stageToolRef.current || e.key !== 'Enter' || e.defaultPrevented) return
       // A synthetic event can target window/document (no `closest`): only element targets count.
       const el = e.target instanceof Element ? e.target : null
       if (!el?.closest('[data-launcher]')) return
       if (composingRef.current && !(e.metaKey || e.ctrlKey)) return
-      if (!parsedCommand?.ready) return
+      if (showListResult || !parsedCommand?.ready) return
+      const selected = matchedItems[selectedIndex]
+      if (selected && selected.type !== 'command') return
       e.preventDefault()
       void runCommand(parsedCommand)
     }
     window.addEventListener('keydown', onEnter, true)
     return () => window.removeEventListener('keydown', onEnter, true)
-  }, [parsedCommand, runCommand])
+  }, [parsedCommand, runCommand, showListResult, matchedItems, selectedIndex])
+
+  const openPanelInBrowser = useCallback(
+    (rawPanel: string) => {
+      if (!rawPanel) return
+      const resolved = apiUrl(rawPanel)
+      const href = resolved.startsWith('http') ? resolved : `${window.location.origin}${resolved}`
+      void api
+        .openExternalUrl(href)
+        .then(() => {
+          if (isNativeLauncherView()) onClose?.()
+        })
+        .catch(() => {})
+    },
+    [onClose],
+  )
+
+  const activateListItem = useCallback(
+    async (item: CommandListItem, index: number) => {
+      if (item.copy) {
+        try {
+          await navigator.clipboard.writeText(item.copy)
+          setCopiedListIndex(index)
+          window.setTimeout(() => {
+            setCopiedListIndex((cur) => (cur === index ? null : cur))
+          }, 1200)
+        } catch {
+          if (item.url) void api.openExternalUrl(item.url).catch(() => {})
+        }
+      } else if (item.url) {
+        void api.openExternalUrl(item.url).catch(() => {})
+      } else if (resultPanelUrl) {
+        openPanelInBrowser(resultPanelUrl)
+      }
+    },
+    [resultPanelUrl, openPanelInBrowser],
+  )
+
+  // ⌘O opens the full panel straight in the browser (never the workbench SPA); when a
+  // `render: "list"` result is open, ↑↓ / Enter / ⌘O drive that result list directly.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (suspendedRef.current || e.defaultPrevented) return
+      const el = e.target instanceof Element ? e.target : null
+      if (!el?.closest('[data-launcher]')) return
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+        if (composingRef.current) return
+        if (stageToolRef.current) {
+          e.preventDefault()
+          openPanelInBrowser(stageToolRef.current.panel || stageToolRef.current.quick_panel || '')
+          return
+        }
+        if (listResultItems) {
+          const item = listResultItems[listIndex]
+          e.preventDefault()
+          if (item?.url) void api.openExternalUrl(item.url).catch(() => {})
+          else if (resultPanelUrl) openPanelInBrowser(resultPanelUrl)
+          return
+        }
+        if (result) {
+          if (resultPanelUrl) {
+            e.preventDefault()
+            openPanelInBrowser(resultPanelUrl)
+          }
+          return
+        }
+        const item = matchedItems[selectedIndex]
+        const panel =
+          item?.type === 'builtin_tool'
+            ? item.tool.panel || item.commandEntry?.panel || ''
+            : item?.type === 'command'
+              ? item.command.panel || ''
+              : ''
+        if (panel) {
+          e.preventDefault()
+          openPanelInBrowser(panel)
+        }
+        return
+      }
+
+      if (!listResultItems) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const delta = e.key === 'ArrowDown' ? 1 : -1
+        setListIndex((prev) =>
+          listResultItems.length
+            ? (prev + delta + listResultItems.length) % listResultItems.length
+            : 0,
+        )
+      } else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+        if (composingRef.current) return
+        e.preventDefault()
+        const item = listResultItems[listIndex]
+        if (item) void activateListItem(item, listIndex)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [
+    stageTool,
+    result,
+    listResultItems,
+    listIndex,
+    resultPanelUrl,
+    matchedItems,
+    selectedIndex,
+    activateListItem,
+    openPanelInBrowser,
+  ])
 
   const executeItem = async (item: SearchItem) => {
     if (item.type === 'command') {
@@ -732,7 +1061,11 @@ export default function Launcher({
     } else if (item.type === 'quick_action') {
       item.action()
     } else if (item.type === 'builtin_tool') {
-      onSelectTool(item.tool.id, item.queryArg)
+      if (item.tool.quick_panel) {
+        openStageForTool(item.tool)
+      } else {
+        onSelectTool(item.tool.id, item.queryArg)
+      }
     } else if (item.type === 'mac_app') {
       await desktopBridge.launchApp(item.app.path)
       if (isNativeLauncherView()) onClose?.()
@@ -788,7 +1121,11 @@ export default function Launcher({
     >
       {/* Top search bar: icon + settled command chips + argument field + actions */}
       <div className="ui-launcher__bar">
-        <Icon name="search" size={17} className="text-[var(--ink-text-3)] shrink-0" />
+        {stageTool ? (
+          <ToolIcon icon={stageTool.app_icon || stageTool.icon} fallback="plugin" size={17} />
+        ) : (
+          <Icon name="search" size={17} className="text-[var(--ink-text-3)] shrink-0" />
+        )}
         <div className="ui-launcher__cmdline">
           {cmdParts && cmdParts.chips.length > 0 && (
             <div className="ui-launcher__chips" onClick={() => inputRef.current?.focus()}>
@@ -819,13 +1156,15 @@ export default function Launcher({
             onPaste={handlePaste}
             onCompositionStart={() => {
               composingRef.current = true
+              setImeComposing(true)
             }}
             onCompositionEnd={() => {
               composingRef.current = false
+              setImeComposing(false)
               setImeBlocked(false)
             }}
             onKeyDown={handleKeyDown}
-            placeholder={cmdParts ? commandPlaceholder : t('launcher.searchPlaceholder')}
+            placeholder={cmdParts ? commandPlaceholder : stageTool ? t('launcher.stageInputPlaceholder', { name: stageTool.name }) : t('launcher.searchPlaceholder')}
             aria-label={t('launcher.search')}
             className={`ui-launcher__input${cmdParts ? ' ui-launcher__input--arg' : ''}`}
             // WKWebView capitalises the first letter like a sentence and tries to autocorrect it:
@@ -837,7 +1176,19 @@ export default function Launcher({
             spellCheck={false}
           />
         </div>
-        {query && (
+        {stageTool && (
+          <button
+            type="button"
+            onClick={() => openPanelInBrowser(stageTool.panel || stageTool.quick_panel || '')}
+            title={t('launcher.commandOpenPanel')}
+            aria-label={t('launcher.commandOpenPanel')}
+            className="ui-btn ui-btn--ghost ui-btn--sm"
+          >
+            <Icon name="arrowUpRight" size={12} />
+            <span>{t('launcher.quickFullPanel')}</span>
+          </button>
+        )}
+        {query && !stageTool && (
           <button
             onClick={() => setQuery('')}
             className="ui-btn ui-btn--ghost ui-btn--sm"
@@ -889,8 +1240,42 @@ export default function Launcher({
         </div>
       </div>
 
+      {stageTool ? (
+        <div className="ui-launcher__stage" data-stage-tool={stageTool.id}>
+          <QuickPanelHost
+            bare
+            view={{
+              kind: 'plugin',
+              id: stageTool.id,
+              name: stageTool.name,
+              icon: stageTool.icon,
+              appIcon: stageTool.app_icon,
+              quickPanel: stageTool.quick_panel || '',
+              panel: stageTool.panel,
+            }}
+            theme={theme === 'dark' ? 'dark' : 'light'}
+            pinned={isPinned}
+            stagePayload={stagePayload}
+            submitNonce={submitNonce}
+            composing={imeComposing}
+            navSignal={navSignal}
+            onBack={() => requestAnimationFrame(() => inputRef.current?.focus())}
+            onClose={() => {
+              closeStage()
+              onClose?.()
+            }}
+            onDismissStage={closeStage}
+          />
+        </div>
+      ) : (
+      <>
       {result && (
-        <div className="ui-launcher__result" data-command-result role="status">
+        <div
+          className={`ui-launcher__result${showListResult ? ' ui-launcher__result--list' : ''}`}
+          data-command-result
+          data-result-view={showListResult ? 'list' : 'text'}
+          role="status"
+        >
           <div className="ui-launcher__result-head">
             <Icon name={result.ok ? 'check' : 'warning'} size={13} />
             <span className="font-medium truncate">
@@ -945,6 +1330,17 @@ export default function Launcher({
                   <Icon name="external" size={12} />
                 </button>
               )}
+              {resultPanelUrl && (
+                <button
+                  type="button"
+                  onClick={() => openPanelInBrowser(resultPanelUrl)}
+                  className="ui-launcher__result-btn"
+                  title={t('launcher.commandOpenPanel')}
+                  aria-label={t('launcher.commandOpenPanel')}
+                >
+                  <Icon name="arrowUpRight" size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setResult(null)}
@@ -955,9 +1351,63 @@ export default function Launcher({
               </button>
             </div>
           </div>
-          <pre className={`ui-launcher__output${showRawJSON ? ' ui-launcher__output--raw' : ''}`}>
-            {commandOutput || t('launcher.commandNoOutput')}
-          </pre>
+          {listResultItems ? (
+            listResultItems.length === 0 ? (
+              <div className="ui-launcher__output">{t('launcher.commandListEmpty')}</div>
+            ) : (
+              <div ref={resultListRef} className="ui-launcher__list-result">
+                {listResultItems.map((item, index) => {
+                  const selected = index === listIndex
+                  return (
+                    <div
+                      key={`${item.title}-${index}`}
+                      data-selected={selected}
+                      data-command-list-item
+                      className={`ui-launcher__row ${selected ? 'is-selected' : ''}`}
+                      onMouseEnter={() => setListIndex(index)}
+                      onClick={() => void activateListItem(item, index)}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="ui-launcher__result-item-title truncate">{item.title}</span>
+                          {item.badge && (
+                            <span className="ui-launcher__result-item-badge">{item.badge}</span>
+                          )}
+                        </div>
+                        {item.subtitle && (
+                          <div className="ui-meta truncate mt-0.5">{item.subtitle}</div>
+                        )}
+                      </div>
+                      {selected && (
+                        <span className="ui-launcher__result-item-action flex items-center gap-1">
+                          {copiedListIndex === index ? (
+                            <>
+                              <Icon name="check" size={12} />
+                              {t('launcher.commandCopied')}
+                            </>
+                          ) : item.copy ? (
+                            <>
+                              <kbd className="ui-kbd">↵</kbd>
+                              {t('launcher.commandCopyItem')}
+                            </>
+                          ) : item.url ? (
+                            <>
+                              <kbd className="ui-kbd">↵</kbd>
+                              {t('launcher.commandOpenItem')}
+                            </>
+                          ) : null}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          ) : (
+            <pre className={`ui-launcher__output${showRawJSON ? ' ui-launcher__output--raw' : ''}`}>
+              {commandOutput || t('launcher.commandNoOutput')}
+            </pre>
+          )}
           {showHint && <div className="ui-launcher__result-hint">{resultHint}</div>}
         </div>
       )}
@@ -1035,6 +1485,12 @@ export default function Launcher({
 
                 {isSelected && (
                   <div className="shrink-0 flex items-center gap-1.5 ui-meta">
+                    {item.type === 'builtin_tool' && item.commandEntry && !inCommandMode && (
+                      <span className="flex items-center gap-1">
+                        <kbd className="ui-kbd">Tab</kbd>
+                        <span>{t('launcher.commandArguments')}</span>
+                      </span>
+                    )}
                     <kbd className="ui-kbd">↵</kbd>
                     <span>
                       {item.type === 'command'
@@ -1087,9 +1543,25 @@ export default function Launcher({
         )}
       </div>
 
+      </>
+      )}
+
       <div className="ui-launcher__foot">
         <div className="flex items-center gap-3">
-          {inCommandMode && parsedCommand && (
+          {stageTool && (
+            <span className="flex items-center gap-1" data-stage-hint>
+              {imeBlocked ? (
+                <span className="flex items-center gap-1" data-ime-blocked>
+                  <Icon name="info" size={12} /> {t('launcher.commandImeBlocked')}
+                </span>
+              ) : (
+                <>
+                  <kbd className="ui-kbd">↵</kbd> {t('launcher.stageSubmit')}
+                </>
+              )}
+            </span>
+          )}
+          {!stageTool && inCommandMode && parsedCommand && (
             <span className="flex items-center gap-1" data-command-hint>
               {imeBlocked ? (
                 <span className="flex items-center gap-1" data-ime-blocked>
@@ -1114,11 +1586,23 @@ export default function Launcher({
             <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="ui-kbd">↵</kbd> {t('launcher.open')}
+            <kbd className="ui-kbd">↵</kbd> {stageTool ? t('launcher.stageSubmit') : t('launcher.open')}
           </span>
+          {(resultPanelUrl ||
+            (matchedItems[selectedIndex]?.type === 'builtin_tool' &&
+              Boolean(
+                matchedItems[selectedIndex].tool.panel ||
+                  matchedItems[selectedIndex].commandEntry?.panel,
+              )) ||
+            (matchedItems[selectedIndex]?.type === 'command' &&
+              Boolean(matchedItems[selectedIndex].command.panel))) && (
+            <span className="flex items-center gap-1">
+              <kbd className="ui-kbd">⌘O</kbd> {t('launcher.commandOpenPanelShort')}
+            </span>
+          )}
           <span className="flex items-center gap-1">
             <kbd className="ui-kbd">Esc</kbd>{' '}
-            {result ? t('launcher.commandCloseResult') : t('launcher.exit')}
+            {stageTool ? t('quickPanel.backShort') : result ? t('launcher.commandCloseResult') : t('launcher.exit')}
           </span>
           <button
             onClick={() => onSelectTool('dashboard')}

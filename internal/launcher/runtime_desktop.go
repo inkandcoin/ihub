@@ -247,7 +247,10 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			Frameless:       true,
 			AlwaysOnTop:     true,
 			HideOnFocusLost: false,
-			HideOnEscape:    true,
+			// Esc is handled hierarchically in launcher JS (stage vs search vs hide).
+			// Native keybinding runs in AppKit before DOM dispatch and would close
+			// the whole panel even when Esc is pressed inside a plugin iframe.
+			HideOnEscape: false,
 			URL:             baseURL + "/?view=launcher",
 			BackgroundType:  application.BackgroundTypeTranslucent,
 			Mac: application.MacWindow{

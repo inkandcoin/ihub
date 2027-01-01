@@ -417,11 +417,15 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 		}
 		hasPanel := false
 		panelURL := ""
+		quickPanelURL := ""
 		if mf.Panel != "" {
 			if panelDir, err := resolveSafeSubpath(d.dir, mf.Panel); err == nil {
 				if st, err := os.Stat(panelDir); err == nil && st.IsDir() {
 					hasPanel = true
 					panelURL = formatPanelURL(mf.ID, cfg.Plugins.PanelIsolation, hostBaseURL)
+					if mf.Launcher != nil && strings.TrimSpace(mf.Launcher.QuickPanel) != "" {
+						quickPanelURL = quickPanelURLFor(d.dir, mf.Panel, mf.Launcher.QuickPanel, panelURL)
+					}
 				}
 			}
 		}
@@ -438,6 +442,7 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 			HasBackend:                len(mf.Command) > 0 || hasBuiltin(m.builtins, mf.ID),
 			HasPanel:                  hasPanel,
 			PanelURL:                  panelURL,
+			QuickPanelURL:             quickPanelURL,
 			Transport:                 effectiveTransport(mf.Transport),
 			CacheTTLSeconds:           mf.CacheTTLSeconds,
 			IdleTimeoutSeconds:        idle,
@@ -452,6 +457,49 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 		})
 	}
 	return out
+}
+
+// quickPanelURLFor resolves a validated quick_panel entry inside panelRoot and joins it
+// onto the root panel URL (preserving trailing slash for directory quick panels).
+func quickPanelURLFor(pluginDir, panel, quickPanel, panelURL string) string {
+	panelRoot, err := resolveSafeSubpath(pluginDir, panel)
+	if err != nil {
+		return ""
+	}
+	rel, err := normalizeQuickPanelRel(panel, quickPanel)
+	if err != nil {
+		return ""
+	}
+	target := panelRoot
+	if rel != "" {
+		target, err = resolveSafeSubpath(panelRoot, rel)
+		if err != nil {
+			return ""
+		}
+	}
+	st, err := os.Stat(target)
+	if err != nil {
+		return ""
+	}
+	urlRel := ""
+	if st.IsDir() {
+		if idx, err := os.Stat(filepath.Join(target, "index.html")); err != nil || idx.IsDir() {
+			return ""
+		}
+		if rel != "" {
+			urlRel = rel + "/"
+		}
+	} else {
+		urlRel = rel
+	}
+	if urlRel == "" {
+		return panelURL
+	}
+	parts := strings.Split(urlRel, "/")
+	for i, seg := range parts {
+		parts[i] = url.PathEscape(seg)
+	}
+	return panelURL + strings.Join(parts, "/")
 }
 
 func formatPanelURL(id, isolation, hostBaseURL string) string {

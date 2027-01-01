@@ -164,6 +164,7 @@ type CLISubcommand struct {
 	Path           string             `json:"path,omitempty"`
 	Format         string             `json:"format,omitempty"`
 	TextField      string             `json:"text_field,omitempty"`
+	Render         string             `json:"render,omitempty"`
 	TimeoutSeconds int                `json:"timeout_seconds,omitempty"`
 	Params         []CLIParam         `json:"params,omitempty"`
 }
@@ -178,6 +179,7 @@ type CLISpec struct {
 	Path           string             `json:"path,omitempty"`
 	Format         string             `json:"format,omitempty"`
 	TextField      string             `json:"text_field,omitempty"`
+	Render         string             `json:"render,omitempty"`
 	TimeoutSeconds int                `json:"timeout_seconds,omitempty"`
 	Params         []CLIParam         `json:"params,omitempty"`
 	Subcommands    []CLISubcommand    `json:"subcommands,omitempty"`
@@ -223,6 +225,9 @@ func ValidateCLI(c *CLISpec) error {
 	if err := validateCLITextField(c.TextField, c.Command); err != nil {
 		return err
 	}
+	if err := validateCLIRender(c.Render, c.Command); err != nil {
+		return err
+	}
 	if len(c.Subcommands) > 0 {
 		if c.Path != "" || len(c.Params) > 0 {
 			return fmt.Errorf("cli %q: declare either subcommands or top-level path/params, not both", c.Command)
@@ -242,6 +247,9 @@ func ValidateCLI(c *CLISpec) error {
 				implicitCount++
 			}
 			if err := validateCLITextField(sub.TextField, c.Command+"."+sub.Name); err != nil {
+				return err
+			}
+			if err := validateCLIRender(sub.Render, c.Command+"."+sub.Name); err != nil {
 				return err
 			}
 			if err := validateCLILeaf(sub.Method, sub.Path, sub.TimeoutSeconds, sub.Params, c.Command+"."+sub.Name); err != nil {
@@ -266,6 +274,17 @@ func validateCLITextField(tf, where string) error {
 		}
 	}
 	return nil
+}
+
+// validateCLIRender checks the optional launcher result view hint. Terminal output
+// always stays text (or --json); render only changes how the launcher draws result.data.
+func validateCLIRender(render, where string) error {
+	switch render {
+	case "", "list":
+		return nil
+	default:
+		return fmt.Errorf("cli %s: unsupported render %q (want list)", where, render)
+	}
 }
 
 func validateCLILeaf(method, path string, timeout int, params []CLIParam, where string) error {
@@ -571,6 +590,7 @@ func (m *Manager) CLICommandsCatalog(locale, hostBaseURL string) []map[string]an
 				"help":        sub.Help.Resolve(locale, ""),
 				"interactive": sub.Interactive,
 				"implicit":    sub.Implicit,
+				"render":      sub.Render,
 				"params":      publicCLIParams(sub.Params, locale),
 			})
 		}
@@ -583,6 +603,7 @@ func (m *Manager) CLICommandsCatalog(locale, hostBaseURL string) []map[string]an
 			"ready":       true,
 			"status":      "ok",
 			"panel":       e.panel,
+			"render":      e.spec.Render,
 			"interactive": e.spec.Interactive,
 			"params":      publicCLIParams(e.spec.Params, locale),
 			"subcommands": subs,

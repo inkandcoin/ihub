@@ -116,6 +116,7 @@ type ToolEntry struct {
 	Ready       bool   `json:"ready"`
 	Status      string `json:"status"`
 	Panel       string `json:"panel,omitempty"`
+	QuickPanel  string `json:"quick_panel,omitempty"`
 }
 
 // NewHandler constructs the unified router with subdomain plugin isolation
@@ -188,6 +189,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				Ready:       true,
 				Status:      "ok",
 				Panel:       p.PanelURL,
+				QuickPanel:  p.QuickPanelURL,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tools": tools})
@@ -561,6 +563,40 @@ func NewHandler(deps Dependencies) http.Handler {
 			deps.WindowHooks.HideLauncher()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
+	// Write text from a host quick-panel bridge (ihub:paste) to the clipboard and optionally
+	// paste it back into the previous app. Only same-origin host pages can call this: /api/
+	// sits behind isolatedOriginGuard, so plugin-origin iframes cannot invoke it directly.
+	api.HandleFunc("POST /api/clipboard/write-and-paste", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Text      string `json:"text"`
+			AutoPaste *bool  `json:"auto_paste"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&body); err != nil || strings.TrimSpace(body.Text) == "" || len(body.Text) > 200*1024 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "non-empty text (<= 200KB) is required"})
+			return
+		}
+		autoPaste := true
+		if body.AutoPaste != nil {
+			autoPaste = *body.AutoPaste
+		}
+		item, err := deps.Clipboard.Record(clipboard.NewClip{Content: body.Text, SourceApp: "ihub"})
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		// Hide the launcher before posting Cmd+V so focus returns to the previous app
+		// (same ordering as the clipboard plugin's own /paste route).
+		if autoPaste && clipboard.IsAccessibilityTrusted() && deps.WindowHooks.HideLauncher != nil {
+			deps.WindowHooks.HideLauncher()
+		}
+		res := clipboard.WriteAndPaste(deps.Clipboard, item, autoPaste)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     res.OK,
+			"pasted": res.Pasted,
+			"code":   res.Code,
+		})
 	})
 
 	api.HandleFunc("GET /api/auth/bootstrap", handleAuthBootstrap(deps))

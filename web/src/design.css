@@ -620,6 +620,43 @@ svg {
   font-size: 11.5px;
 }
 
+.ui-launcher__result--list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-launcher__list-result {
+  max-height: min(40vh, 300px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 2px;
+}
+
+.ui-launcher__result-item-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-text);
+}
+
+.ui-launcher__result-item-badge {
+  font-size: 11px;
+  color: var(--ink-text-3);
+  background: var(--ink-3);
+  border-radius: var(--radius);
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
+.ui-launcher__result-item-action {
+  flex-shrink: 0;
+  color: var(--ink-text-3);
+  font-size: 11px;
+}
+
 .ui-launcher__result-actions {
   display: flex;
   align-items: center;
@@ -645,6 +682,76 @@ svg {
 .ui-launcher__result-btn:hover {
   color: var(--ink-text);
   background: var(--ink-3, rgba(127, 127, 127, 0.12));
+}
+
+.ui-launcher__stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ui-stage-notice {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.6;
+  background: var(--ink-3);
+  color: var(--ink-text);
+  border: 1px solid var(--ink-line);
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+/* 启动器快捷面板宿主导航：30px 细栏，把纵向空间留给插件内容 */
+.ui-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ink-line);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ui-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-text-3);
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ui-quick-btn:hover {
+  color: var(--ink-text);
+  background: var(--ink-4);
+}
+
+.ui-quick-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-quick-esc {
+  font-size: 10.5px;
+  color: var(--ink-text-3);
+  opacity: 0.75;
 }
 
 .ui-launcher__foot {

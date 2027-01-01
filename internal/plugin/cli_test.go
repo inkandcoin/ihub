@@ -35,6 +35,8 @@ func TestValidateCLIDeclarations(t *testing.T) {
 		"bad method":        {Command: "foo", Method: "TRACE", Path: "/api/x"},
 		"short reserved":    {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "huh", Short: "h"}}},
 		"nargs on flag":     {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "x", Nargs: "*"}}},
+		"bad render face":   {Command: "foo", Method: "GET", Path: "/api/x", Render: "markdown"},
+		"bad render sub":    {Command: "foo", Subcommands: []CLISubcommand{{Name: "a", Method: "GET", Path: "/api/x", Render: "grid"}}},
 		"bool default true": {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "f", Type: "bool", Default: true, HasDefault: true}}},
 		"placeholder unbound": {
 			Command: "foo", Method: "GET", Path: "/api/x/{id}", Params: []CLIParam{{Name: "other", Positional: true}},
@@ -205,6 +207,7 @@ func newCLITestManager(t *testing.T) (*Manager, *string) {
 						Help:   bi("Search words", "搜索词"),
 						Method: "GET",
 						Path:   "/api/demo/search",
+						Render: "list",
 						Params: []CLIParam{
 							{Name: "words", Positional: true, Nargs: "*", Join: " ", Key: "q"},
 							{Name: "limit", Short: "n", Type: "int"},
@@ -284,6 +287,12 @@ func TestManagerRunCLICommandAndCatalog(t *testing.T) {
 	subs := demo["subcommands"].([]map[string]any)
 	if subs[0]["help"] != "搜索词" {
 		t.Fatalf("expected localized subcommand help, got %+v", subs[0])
+	}
+	if subs[0]["render"] != "list" || demo["render"] != "" {
+		t.Fatalf("expected per-leaf render hint in catalog, got demo=%+v subs[0]=%+v", demo, subs[0])
+	}
+	if err := ValidateCLI(&CLISpec{Command: "oklist", Method: "GET", Path: "/api/x", Render: "list"}); err != nil {
+		t.Fatalf("render=list leaf should validate: %v", err)
 	}
 	wordsParam := subs[0]["params"].([]map[string]any)[0]
 	if wordsParam["required"] != true {

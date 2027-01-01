@@ -161,6 +161,24 @@ export default function App() {
     void loadRegistry(!isLauncherOnly)
   }, [loadWallFromServer, loadRegistry, lang, isLauncherOnly])
 
+  // Launcher window is reused between hotkey invocations: refresh tool metadata
+  // (panel / quick_panel URLs from newly installed manifests) on every focus/wake.
+  useEffect(() => {
+    if (!isLauncherOnly) return
+    const refreshTools = () => {
+      void loadRegistry(false)
+    }
+    const onVisibility = () => {
+      if (!document.hidden) refreshTools()
+    }
+    window.addEventListener('focus', refreshTools)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', refreshTools)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [isLauncherOnly, loadRegistry])
+
   const persistPrefs = useCallback((next: PanelPrefs) => {
     setPrefs(next)
     savePrefs(next)
@@ -375,6 +393,8 @@ export default function App() {
       keywords: tool.keywords ?? tool.id,
       ready: tool.ready,
       status: tool.status,
+      panel: tool.panel,
+      quick_panel: tool.quick_panel,
       command: tool.command,
     }))
 
@@ -387,6 +407,14 @@ export default function App() {
 
   if (viewMode === 'launcher') {
     const isNativeLauncher = new URLSearchParams(window.location.search).get('view') === 'launcher'
+    const closeLauncherWindow = () => {
+      setLauncherSubTool(null)
+      if (isNativeLauncher) {
+        void desktopBridge.hideWindow()
+      } else {
+        setViewMode('workbench')
+      }
+    }
     return (
       <div className="h-screen w-screen overflow-hidden" style={{ background: 'var(--ink-0)' }}>
         {launcherSubTool === 'clipboard' ? (
@@ -429,13 +457,7 @@ export default function App() {
                 handleSelectTool(id)
               }
             }}
-            onClose={() => {
-              if (isNativeLauncher) {
-                void desktopBridge.hideWindow()
-              } else {
-                setViewMode('workbench')
-              }
-            }}
+            onClose={closeLauncherWindow}
             apiError={apiError}
             hotkey={hotkey}
             onEditHotkey={() => {

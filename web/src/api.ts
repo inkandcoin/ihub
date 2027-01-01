@@ -13,6 +13,7 @@ export type Tool = {
   status: string
   keywords?: string
   panel?: string
+  quick_panel?: string
   command?: string
 }
 
@@ -824,6 +825,16 @@ export type ClipboardPasteResult = {
   pasted: boolean
   code: 'pasted' | 'copied_need_ax' | 'copied' | 'failed'
   item: ClipboardItem
+}
+
+export function requestQuickPaste(
+  text: string,
+  autoPaste: boolean,
+): Promise<{ ok: boolean; pasted: boolean; code: string }> {
+  return request('/api/clipboard/write-and-paste', {
+    method: 'POST',
+    body: JSON.stringify({ text, auto_paste: autoPaste }),
+  })
 }
 
 export const clipboardApi = {

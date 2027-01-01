@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,6 +46,7 @@ type Manifest struct {
 	Command                   []string           `json:"command,omitempty"`
 	Transport                 string             `json:"transport,omitempty"` // auto | unix | tcp
 	Panel                     string             `json:"panel,omitempty"`
+	Launcher                  *LauncherSpec      `json:"launcher,omitempty"`
 	CacheTTLSeconds           int                `json:"cache_ttl_seconds,omitempty"`
 	IdleTimeoutSeconds        int                `json:"idle_timeout_seconds,omitempty"`
 	BackgroundIntervalSeconds int                `json:"background_interval_seconds,omitempty"`
@@ -71,6 +73,7 @@ type Info struct {
 	HasBackend                bool     `json:"has_backend"`
 	HasPanel                  bool     `json:"has_panel"`
 	PanelURL                  string   `json:"panel_url,omitempty"`
+	QuickPanelURL             string   `json:"quick_panel_url,omitempty"`
 	Transport                 string   `json:"transport"`
 	CacheTTLSeconds           int      `json:"cache_ttl_seconds"`
 	IdleTimeoutSeconds        int      `json:"idle_timeout_seconds"`
@@ -82,6 +85,38 @@ type Info struct {
 	Runtime                   string   `json:"runtime"`       // actual runtime mode: inprocess | process
 	CanInProcess              bool     `json:"can_inprocess"` // plugin provides a compiled Go handler
 	InProcessOnly             bool     `json:"inprocess_only"`
+}
+
+// LauncherSpec declares optional launcher-specific presentation overrides.
+// QuickPanel points to an HTML file (or directory with index.html) inside Panel:
+// either relative to Panel ("quick.html", ".") or from the plugin root ("panel/quick.html").
+type LauncherSpec struct {
+	QuickPanel string `json:"quick_panel,omitempty"`
+}
+
+// normalizeQuickPanelRel resolves launcher.quick_panel to a slash-separated path
+// relative to the plugin's Panel root ("" means the panel root index.html).
+// It never allows escaping Panel or referencing dot/hidden path segments.
+func normalizeQuickPanelRel(panel, quickPanel string) (string, error) {
+	if strings.TrimSpace(panel) == "" {
+		return "", fmt.Errorf("launcher.quick_panel requires panel")
+	}
+	raw := strings.TrimSpace(quickPanel)
+	if raw == "" || strings.Contains(raw, "\\") {
+		return "", fmt.Errorf("invalid quick_panel path %q", quickPanel)
+	}
+	raw = strings.TrimLeft(raw, "/")
+	panelClean := path.Clean(filepath.ToSlash(strings.TrimSpace(panel)))
+	var rel string
+	switch {
+	case raw == "." || raw == panelClean:
+		rel = ""
+	case strings.HasPrefix(raw, panelClean+"/"):
+		rel = strings.TrimPrefix(raw, panelClean+"/")
+	default:
+		rel = raw
+	}
+	return rel, nil
 }
 
 // ValidateID checks that id is safe for filesystem paths, sockets, and subdomains.
@@ -122,6 +157,19 @@ func LoadManifest(dir string) (Manifest, error) {
 	if m.Panel != "" {
 		if _, err := resolveSafeSubpath(dir, m.Panel); err != nil {
 			return Manifest{}, fmt.Errorf("invalid panel path %q in plugin %q: %w", m.Panel, m.ID, err)
+		}
+	}
+	if m.Launcher != nil && strings.TrimSpace(m.Launcher.QuickPanel) != "" {
+		panelRoot, err := resolveSafeSubpath(dir, m.Panel)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("invalid panel path %q in plugin %q: %w", m.Panel, m.ID, err)
+		}
+		rel, err := normalizeQuickPanelRel(m.Panel, m.Launcher.QuickPanel)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("invalid launcher.quick_panel %q in plugin %q: %w", m.Launcher.QuickPanel, m.ID, err)
+		}
+		if _, err := resolveSafeSubpath(panelRoot, rel); err != nil {
+			return Manifest{}, fmt.Errorf("launcher.quick_panel %q in plugin %q must stay inside panel %q: %w", m.Launcher.QuickPanel, m.ID, m.Panel, err)
 		}
 	}
 	if rawAppIcon := strings.TrimSpace(m.AppIcon); rawAppIcon != "" && !isExternalIconURI(rawAppIcon) {

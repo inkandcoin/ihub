@@ -36,6 +36,8 @@ export type CommandLeaf = {
   interactive?: boolean
   /** Omitted-subcommand fallback: `memos 今天` means `memos new 今天` (declared by the plugin) */
   implicit?: boolean
+  /** Launcher result view hint (e.g. "list"); terminal text/--json output is unchanged */
+  render?: string
   params: CommandParam[]
 }
 
@@ -48,6 +50,7 @@ export type LauncherCommand = {
   ready?: boolean
   status?: string
   panel?: string
+  render?: string
   interactive?: boolean
   params: CommandParam[]
   subcommands: CommandLeaf[]
