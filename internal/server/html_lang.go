@@ -17,15 +17,18 @@ var (
 	dataThemeAttrRe = regexp.MustCompile(`(?i)\sdata-theme\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
 )
 
-const launcherSkeletonHTML = `<div id="root"><div style="height:100vh;box-sizing:border-box;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid var(--sk-line);background:var(--sk-bg);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC',sans-serif"><div style="display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--sk-border)"><span style="width:17px;height:17px;border-radius:50%;border:2px solid var(--sk-muted);opacity:.6;box-sizing:border-box"></span><span style="height:14px;width:42%;border-radius:6px;background:var(--sk-bar)"></span></div><div style="flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div style="height:40px;border-radius:8px;background:var(--sk-row-hi)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div></div><div style="height:34px;border-top:1px solid var(--sk-border)"></div></div></div>`
+const launcherSkeletonHTML = `<div id="root"><div style="height:100vh;box-sizing:border-box;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;border:1px solid var(--sk-line);background:var(--sk-bg);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC',sans-serif"><div style="display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--sk-border)"><span style="width:16px;height:16px;border-radius:50%;border:2px solid var(--sk-muted);opacity:.75;box-sizing:border-box;flex:none"></span><span style="font-size:15px;line-height:22px;color:var(--sk-ph);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">__PLACEHOLDER__</span></div><div style="flex:1;padding:10px 12px;display:flex;flex-direction:column;gap:6px"><div style="height:40px;border-radius:8px;background:var(--sk-row-hi)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div><div style="height:40px;border-radius:8px;background:var(--sk-row)"></div></div><div style="height:32px;border-top:1px solid var(--sk-border)"></div></div></div>`
 
 // injectLauncherSkeleton paints an immediate zero-JS launcher shell on ?view=launcher
 // before React hydrates, matching the active theme with zero light/dark flash.
-func injectLauncherSkeleton(data []byte, theme string) []byte {
-	bg, line, border, bar, rowHi, row, muted := "#1a1b1e", "#3d424d", "#2d3139", "rgba(255,255,255,.1)", "rgba(255,255,255,.07)", "rgba(255,255,255,.035)", "#a19f98"
+func injectLauncherSkeleton(data []byte, theme, placeholder string) []byte {
+	bg, line, border, bar, rowHi, row, muted := "#1a1b1e", "#3d424d", "#2d3139", "rgba(255,255,255,.1)", "rgba(255,255,255,.07)", "rgba(255,255,255,.035)", "#8e929b"
+	ph := "#9aa0aa"
 	if theme == "light" {
 		bg, line, border, bar, rowHi, row, muted = "#f6f3ec", "#cbc4b5", "#dfd9cc", "rgba(26,27,30,.1)", "rgba(26,27,30,.06)", "rgba(26,27,30,.03)", "#575a62"
+		ph = "#7b7e86"
 	}
+	skeleton := strings.ReplaceAll(launcherSkeletonHTML, "__PLACEHOLDER__", placeholder)
 	s := string(data)
 	if loc := htmlTagRe.FindStringIndex(s); loc != nil {
 		tag := s[loc[0]:loc[1]]
@@ -36,9 +39,9 @@ func injectLauncherSkeleton(data []byte, theme string) []byte {
 		}
 		s = s[:loc[0]] + tag + s[loc[1]:]
 	}
-	styleTag := `<style>:root{--sk-bg:` + bg + `;--sk-line:` + line + `;--sk-border:` + border + `;--sk-bar:` + bar + `;--sk-row-hi:` + rowHi + `;--sk-row:` + row + `;--sk-muted:` + muted + `}html,body{margin:0;background:transparent}</style></head>`
+	styleTag := `<style>:root{--sk-bg:` + bg + `;--sk-line:` + line + `;--sk-border:` + border + `;--sk-bar:` + bar + `;--sk-row-hi:` + rowHi + `;--sk-row:` + row + `;--sk-muted:` + muted + `;--sk-ph:` + ph + `}html,body{margin:0;background:transparent}</style></head>`
 	s = strings.Replace(s, "</head>", styleTag, 1)
-	s = strings.Replace(s, `<div id="root"></div>`, launcherSkeletonHTML, 1)
+	s = strings.Replace(s, `<div id="root"></div>`, skeleton, 1)
 	return []byte(s)
 }
 
@@ -94,7 +97,11 @@ func serveMainIndexHTML(w http.ResponseWriter, r *http.Request, webFS fs.FS, pat
 		if theme != "light" {
 			theme = "dark"
 		}
-		data = injectLauncherSkeleton(data, theme)
+		placeholder := "Search apps, tools, capsules, or type a command…"
+		if lang == "zh-CN" {
+			placeholder = "搜索应用、工具、胶囊，或输入指令…"
+		}
+		data = injectLauncherSkeleton(data, theme, placeholder)
 	}
 	serveLocalizedHTMLBytes(w, r, data, lang)
 }

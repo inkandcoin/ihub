@@ -130,7 +130,7 @@ func DefaultConfig() Config {
 		},
 		Launcher: LauncherConfig{
 			Hotkey:             "Option+Shift+Space",
-			IdleDestroySeconds: 180,
+			IdleDestroySeconds: 1800,
 			ShowOnStart:        false,
 			FavoriteTools:      []string{},
 			RecentTools:        []string{},
@@ -273,7 +273,7 @@ func normalizeConfig(cfg *Config) {
 		cfg.Server.Port = DefaultPort
 	}
 	if cfg.Launcher.IdleDestroySeconds <= 0 {
-		cfg.Launcher.IdleDestroySeconds = 180
+		cfg.Launcher.IdleDestroySeconds = 1800
 	}
 	if cfg.Launcher.FavoriteTools == nil {
 		cfg.Launcher.FavoriteTools = []string{}
@@ -349,7 +349,7 @@ server:
 
 launcher:
   hotkey: Option+Shift+Space
-  idle_destroy_seconds: 180 # Auto-destroy launcher WebView after idle timeout
+  idle_destroy_seconds: 1800 # Auto-destroy launcher WebView after idle timeout (seconds)
   show_on_start: false
 
 wall:

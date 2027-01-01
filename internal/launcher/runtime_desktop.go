@@ -46,17 +46,27 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	baseURL := "http://" + ln.Addr().String()
 
 	var (
-		mu             sync.Mutex
-		app            *application.App
-		widgetWin      *application.WebviewWindow
-		aotItem        *application.MenuItem
-		launcherWin    *application.WebviewWindow
-		idleTimer      *time.Timer
-		idleThreshold  = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
-		launcherPinned bool
+		mu                   sync.Mutex
+		app                  *application.App
+		widgetWin            *application.WebviewWindow
+		aotItem              *application.MenuItem
+		launcherWin          *application.WebviewWindow
+		idleTimer            *time.Timer
+		defaultIdleThreshold = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
+		launcherPinned       bool
 	)
-	if idleThreshold <= 0 {
-		idleThreshold = 180 * time.Second
+	if defaultIdleThreshold <= 0 {
+		defaultIdleThreshold = 1800 * time.Second
+	}
+
+	// Read the configured idle TTL on schedule so edits via /api/settings apply
+	// immediately without restarting the desktop app.
+	currentIdleThreshold := func() time.Duration {
+		cfgPath := filepath.Join(config.ResolveRoot(), "ihub.yaml")
+		if latest, _, err := config.LoadFrom(cfgPath); err == nil && latest.Launcher.IdleDestroySeconds > 0 {
+			return time.Duration(latest.Launcher.IdleDestroySeconds) * time.Second
+		}
+		return defaultIdleThreshold
 	}
 
 	cancelIdleTimerLocked := func() {
@@ -68,7 +78,7 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 
 	scheduleLauncherDestroyLocked := func() {
 		cancelIdleTimerLocked()
-		idleTimer = time.AfterFunc(idleThreshold, func() {
+		idleTimer = time.AfterFunc(currentIdleThreshold(), func() {
 			mu.Lock()
 			w := launcherWin
 			if w == nil || w.IsVisible() {
@@ -276,7 +286,7 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			})
 		}
 		timerMu.Lock()
-		fallbackTimer = time.AfterFunc(600*time.Millisecond, reveal)
+		fallbackTimer = time.AfterFunc(350*time.Millisecond, reveal)
 		timerMu.Unlock()
 		w.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, func(*application.WindowEvent) {
 			reveal()
@@ -452,6 +462,10 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			toggleLauncher()
 		}()
 	}
+
+	// Pre-warm CoreAudio's component registrar cache off the hotkey critical path so
+	// cold launcher WebViews do not block first paint on the system audio scan.
+	go warmSystemAudioComponents()
 
 	return app.Run()
 }
