@@ -7,6 +7,7 @@ export type Tool = {
   id: string
   name: string
   icon: string
+  app_icon?: string
   description: string
   ready: boolean
   status: string
@@ -274,6 +275,13 @@ export interface VitalsSample {
   uptime?: number
 }
 
+export type CapsuleMeta = {
+  title?: string
+  icon?: string
+  description?: string
+  order?: number
+}
+
 export type VaultCapsule = {
   scope?: string
   subdomains?: boolean
@@ -290,6 +298,10 @@ export type VaultCapsule = {
   source?: string
   enabled?: boolean
   disabled?: boolean
+  order?: number | null
+  meta?: CapsuleMeta
+  has_data?: boolean
+  has_backup?: boolean
 }
 
 export type VaultCapsules = {
@@ -306,6 +318,8 @@ export type VaultCapsules = {
   recommended_dir: string
   max_capsules: number
   max_bytes: number
+  stale_metadata?: number
+  connect_hosts?: string[]
 }
 
 export type PluginConfigField = {
@@ -319,6 +333,7 @@ export type PluginConfigTool = {
   id: string
   name: string
   icon: string
+  app_icon?: string
   description?: string
   version?: string
   enabled?: boolean
@@ -652,7 +667,29 @@ export const capsules = {
       enabled: boolean
       user_dir: string
       default_dir: string
-      capsules: Array<{ name: string; path: string; url: string; size_bytes: number }>
+      using_default?: boolean
+      configured?: boolean
+      problem?: VaultCapsules['problem']
+      problem_detail?: string
+      capsules_dir_exists?: boolean
+      stale_metadata?: number
+      max_capsules?: number
+      max_bytes?: number
+      connect_hosts?: string[]
+      capsules: Array<{
+        name: string
+        path: string
+        url: string
+        size_bytes: number
+        has_data?: boolean
+        has_backup?: boolean
+        title?: string
+        icon?: string
+        description?: string
+        order?: number | null
+        enabled?: boolean
+        meta?: CapsuleMeta
+      }>
     }>('/api/capsules')
     const mapped: VaultCapsule[] = (raw.capsules ?? []).map((c) => ({
       scope: c.path,
@@ -663,31 +700,76 @@ export const capsules = {
       url: c.url,
       bytes: c.size_bytes,
       mtime: 0,
-      title: c.name,
-      icon: '',
-      description: '',
-      enabled: true,
+      title: c.title || c.name,
+      icon: c.icon || '',
+      description: c.description || '',
+      order: c.order ?? null,
+      meta: c.meta,
+      has_data: c.has_data,
+      has_backup: c.has_backup,
+      enabled: c.enabled !== false,
     }))
     return {
       capsules: mapped,
       capsules_dir: raw.user_dir ?? '',
-      configured: true,
-      problem: null,
-      problem_detail: '',
+      configured: raw.configured ?? true,
+      problem: raw.problem ?? null,
+      problem_detail: raw.problem_detail ?? '',
       configured_path: raw.user_dir ?? '',
       capsules_enabled: raw.enabled ?? true,
-      capsules_dir_exists: true,
-      using_default: raw.user_dir === raw.default_dir,
+      capsules_dir_exists: raw.capsules_dir_exists ?? true,
+      using_default: raw.using_default ?? raw.user_dir === raw.default_dir,
       default_capsules_dir: raw.default_dir ?? '',
       recommended_dir: raw.default_dir ?? '',
-      max_capsules: 200,
-      max_bytes: 32 * 1024 * 1024,
+      max_capsules: raw.max_capsules ?? 200,
+      max_bytes: raw.max_bytes ?? 32 * 1024 * 1024,
+      stale_metadata: raw.stale_metadata ?? 0,
+      connect_hosts: raw.connect_hosts ?? [],
     }
   },
+  importCapsule: (body: {
+    filename?: string
+    content?: string
+    content_base64?: string
+    path?: string
+    source_url?: string
+    replace?: boolean
+    meta?: CapsuleMeta
+  }) =>
+    request<{ ok: true; relpath: string; replaced?: boolean; unchanged?: boolean; bytes: number }>(
+      '/api/capsules/import',
+      { method: 'POST', body: JSON.stringify(body) },
+      { timeoutMs: 30_000 },
+    ),
+  setMeta: (body: { relpath: string; title?: string | null; icon?: string | null; description?: string | null; order?: number | null; reset?: boolean }) =>
+    request<{ ok: true }>('/api/capsules/meta', { method: 'POST', body: JSON.stringify(body) }),
+  toggle: (body: { relpath: string; enabled: boolean }) =>
+    request<{ ok: true; enabled: boolean }>('/api/capsules/toggle', { method: 'POST', body: JSON.stringify(body) }),
+  remove: (body: { relpath: string; remove_data?: boolean }) =>
+    request<{ ok: true; kept_data?: boolean }>('/api/capsules/delete', { method: 'POST', body: JSON.stringify(body) }),
+  restoreBackup: (relpath: string) =>
+    request<{ ok: true; etag: string }>('/api/capsules/restore', { method: 'POST', body: JSON.stringify({ relpath }) }),
+  ensure: (path?: string) =>
+    request<{ ok: true; capsules_dir: string; restart_required?: boolean }>(
+      '/api/capsules/ensure',
+      { method: 'POST', body: JSON.stringify({ path: path || '' }) },
+    ),
+  openFolder: () =>
+    request<{ ok: true; path: string }>('/api/capsules/open-folder', { method: 'POST', body: '{}' }),
 }
 
+let settingsGetInFlight: Promise<SettingsResponse> | null = null
+
 export const settings = {
-  get: () => request<SettingsResponse>('/api/settings'),
+  get: () => {
+    // Coalesce concurrent mount-time GETs (i18n, app name, sidebar, registry) into one request.
+    if (!settingsGetInFlight) {
+      settingsGetInFlight = request<SettingsResponse>('/api/settings').finally(() => {
+        settingsGetInFlight = null
+      })
+    }
+    return settingsGetInFlight
+  },
   set: (key: string, value: unknown) =>
     request<SettingsResponse>('/api/settings', {
       method: 'PUT',
@@ -806,6 +888,8 @@ export const pluginConfigs = {
         name: string
         version: string
         description: string
+        icon?: string
+        app_icon?: string
         enabled: boolean
         running: boolean
         transport: string
@@ -822,7 +906,8 @@ export const pluginConfigs = {
       plugins: (raw.plugins ?? []).map((p) => ({
         id: p.id,
         name: p.name,
-        icon: 'plug',
+        icon: p.icon || 'plugin',
+        app_icon: p.app_icon,
         description: p.description,
         version: p.version,
         enabled: p.enabled,

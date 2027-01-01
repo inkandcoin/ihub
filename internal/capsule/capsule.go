@@ -92,7 +92,8 @@ func (s *Store) List() []Entry {
 			}
 			return nil
 		}
-		if !strings.EqualFold(filepath.Ext(name), ".html") {
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext != ".html" && ext != ".htm" {
 			return nil
 		}
 		rel, err := filepath.Rel(s.root, p)

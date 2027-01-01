@@ -26,6 +26,8 @@ export const en = {
 
   // Quick actions
   'launcher.actionOpenSettings': 'Open settings',
+  'launcher.actionOpenCapsules': 'Open Capsule Library',
+  'launcher.actionOpenCapsulesSubtitle': 'Import HTML capsules, edit titles/icons, restore backups',
   'launcher.actionOpenSettingsSubtitle': 'General / Hotkeys / Tray / Extensions (or press ⌘,)',
   'launcher.actionOpenDesktop': 'Open desktop',
   'launcher.actionOpenDesktopSubtitle': 'Desktop widgets + app icons (default target for Enter/Esc)',
@@ -103,6 +105,8 @@ export const zhCN = {
 
   // Quick actions
   'launcher.actionOpenSettings': '打开设置',
+  'launcher.actionOpenCapsules': '胶囊库管理',
+  'launcher.actionOpenCapsulesSubtitle': '导入 HTML 胶囊、编辑名称与图标、恢复自动备份',
   'launcher.actionOpenSettingsSubtitle': '通用 / 热键 / 托盘 / 扩展（也可以按 ⌘,）',
   'launcher.actionOpenDesktop': '打开桌面',
   'launcher.actionOpenDesktopSubtitle': '桌面组件 + 应用图标（回车/ESC 的默认落点）',
