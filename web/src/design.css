@@ -487,11 +487,9 @@ svg {
     min-width: 80px;
   }
 
-  /* 页脚在窄屏折行，而不是横向推出浮层 */
-  .ui-launcher__foot,
-  .ui-launcher__foot > div {
-    flex-wrap: wrap;
-    row-gap: 4px;
+  /* 启动器固定 680px 宽，底栏始终单行不换行（超宽时裁剪次要提示） */
+  .ui-launcher__foot {
+    flex-wrap: nowrap;
   }
 }
 
@@ -758,11 +756,64 @@ svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: 8px 14px;
+  gap: 12px;
+  height: 34px;
+  padding: 0 12px;
   border-top: 1px solid var(--ink-line);
   font-size: 11px;
   color: var(--ink-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ui-foot-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ui-foot-right {
+  margin-left: auto;
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.ui-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ui-foot-truncate {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.ui-foot-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-text-3);
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ui-foot-btn:hover {
+  color: var(--ink-text);
+}
+
+.ui-launcher__foot .ui-kbd {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0 5px;
 }
 
 /* —— 3) 控件 —— */

@@ -1,157 +1,216 @@
-// Small, practical pinyin + fuzzy search helpers.
+import {
+  PINYIN_START,
+  PINYIN_END,
+  PINYIN_BASE,
+  PINYIN_SYLLABLES,
+  PINYIN_PACKED,
+  PINYIN_ALTS_RAW,
+} from './pinyinTable.ts'
 
-// GB2312 common-hanzi first-letter ranges (codepoint range → pinyin initial)
-const PINYIN_RANGES: [number, number, string][] = [
-  [0x4e00, 0x4e9f, 'y'],
-  [0xb0a1, 0xb0c4, 'a'],
-  [0xb0c5, 0xb2c0, 'b'],
-  [0xb2c1, 0xb4ed, 'c'],
-  [0xb4ee, 0xb6e9, 'd'],
-  [0xb6ea, 0xb7a1, 'e'],
-  [0xb7a2, 0xb8c0, 'f'],
-  [0xb8c1, 0xb9fd, 'g'],
-  [0xb9fe, 0xbbf6, 'h'],
-  [0xbbf7, 0xbbf7, 'j'],
-  [0xbbf8, 0xbfa5, 'j'],
-  [0xbfa6, 0xc0ab, 'k'],
-  [0xc0ac, 0xc2e7, 'l'],
-  [0xc2e8, 0xc4c2, 'm'],
-  [0xc4c3, 0xc5b5, 'n'],
-  [0xc5b6, 0xc5bd, 'o'],
-  [0xc5be, 0xc6d9, 'p'],
-  [0xc6da, 0xc8ba, 'q'],
-  [0xc8bb, 0xc8f5, 'r'],
-  [0xc8f6, 0xcbfa, 's'],
-  [0xcbfb, 0xcdd9, 't'],
-  [0xcdda, 0xcef3, 'w'],
-  [0xcef4, 0xd1b8, 'x'],
-  [0xd1b9, 0xd4d0, 'y'],
-  [0xd4d1, 0xd7f9, 'z'],
-]
+// Dependency-free launcher search: plain substring, subsequence, and pinyin
+// (initials `hd`, full pinyin `handian`, mixed `hdian`/`hand`, partial trailing syllables).
+// Uses a compact pre-generated syllable table (scripts/build-pinyin-table.mjs) so the
+// launcher bundle carries no external pinyin runtime or phrase dictionary.
 
-// Hand-written pinyin initials for high-frequency characters (supplements the ranges above)
-const COMMON_CHAR_PINYIN: Record<string, string> = {
-  微: 'w',
-  信: 'x',
-  系: 'x',
-  统: 't',
-  设: 's',
-  置: 'z',
-  终: 'z',
-  端: 'd',
-  汉: 'h',
-  典: 'd',
-  私: 's',
-  密: 'm',
-  编: 'b',
-  辑: 'j',
-  器: 'q',
-  内: 'n',
-  存: 'c',
-  盘: 'p',
-  随: 's',
-  手: 's',
-  记: 'j',
-  活: 'h',
-  动: 'd',
-  监: 'j',
-  视: 's',
-  备: 'b',
-  忘: 'w',
-  录: 'l',
-  日: 'r',
-  历: 'l',
-  计: 'j',
-  算: 's',
-  音: 'y',
-  乐: 'y',
-  访: 'f',
-  达: 'd',
-  邮: 'y',
-  件: 'j',
-  腾: 't',
-  讯: 'x',
-  会: 'h',
-  议: 'y',
-  飞: 'f',
-  书: 's',
-  钉: 'd',
-  百: 'b',
-  度: 'd',
-  网: 'w',
-  络: 'l',
-  相: 'x',
-  机: 'j',
-  照: 'z',
-  片: 'p',
-  地: 'd',
-  图: 't',
-  字: 'z',
-  体: 't',
-  册: 'c',
-  快: 'k',
-  捷: 'j',
-  指: 'z',
-  令: 'l',
+interface ZhToken {
+  kind: 'zh'
+  variants: string[]
+  initials: string[]
 }
 
-export function getPinyinInitials(str: string): string {
+interface PlainToken {
+  kind: 'plain'
+  ch: string
+}
+
+type Token = ZhToken | PlainToken
+
+let altMap: Map<number, number[]> | null = null
+function getAltMap(): Map<number, number[]> {
+  if (altMap) return altMap
+  altMap = new Map()
+  for (const part of PINYIN_ALTS_RAW.split(';')) {
+    if (!part) continue
+    const [codeStr, idxStr] = part.split(':')
+    const code = parseInt(codeStr, 36)
+    const indices = idxStr ? idxStr.split(',').map((s) => Number(s)) : []
+    altMap.set(code, indices)
+  }
+  return altMap
+}
+
+function syllablesForHan(code: number): string[] {
+  const packedCode = PINYIN_PACKED.charCodeAt(code - PINYIN_START)
+  if (packedCode === 0xffff) return []
+  const pIdx = packedCode - PINYIN_BASE
+  const out: string[] = []
+  if (PINYIN_SYLLABLES[pIdx]) out.push(PINYIN_SYLLABLES[pIdx])
+  for (const idx of getAltMap().get(code) ?? []) {
+    const s = PINYIN_SYLLABLES[idx]
+    if (s && !out.includes(s)) out.push(s)
+  }
+  return out
+}
+
+interface TokenCacheEntry {
+  tokens: Token[]
+  initials: string
+  compact: string
+}
+const tokenCache = new Map<string, TokenCacheEntry>()
+const MAX_CACHE = 2000
+
+function getTokens(text: string): TokenCacheEntry {
+  const key = text.toLowerCase()
+  const cached = tokenCache.get(key)
+  if (cached) return cached
+  const tokens: Token[] = []
   let initials = ''
-  for (const char of str) {
-    if (COMMON_CHAR_PINYIN[char]) {
-      initials += COMMON_CHAR_PINYIN[char]
-      continue
-    }
-    const code = char.charCodeAt(0)
-    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
-      initials += char.toLowerCase()
-    } else {
-      let found = false
-      for (const [start, end, letter] of PINYIN_RANGES) {
-        if (code >= start && code <= end) {
-          initials += letter
-          found = true
-          break
-        }
-      }
-      if (!found && char.trim()) {
-        initials += char.toLowerCase()
+  let compact = ''
+  for (const ch of key) {
+    const code = ch.codePointAt(0) ?? 0
+    if (code >= PINYIN_START && code <= PINYIN_END) {
+      const variants = syllablesForHan(code)
+      if (variants.length) {
+        const initialsSet = Array.from(new Set(variants.map((v) => v[0])))
+        tokens.push({ kind: 'zh', variants, initials: initialsSet })
+        initials += variants[0][0]
+        compact += variants[0].replace(/ü/g, 'v')
+        continue
       }
     }
-  }
-  return initials
-}
-
-/** One word against one entry: substring → keywords → pinyin initials → subsequence. */
-function wordMatches(text: string, keywords: string, initials: string, word: string): boolean {
-  if (text.includes(word)) return true
-  if (keywords && keywords.includes(word)) return true
-  if (initials.includes(word)) return true
-
-  // subsequence match, e.g. "vsc" matches "visual studio code"
-  let qIdx = 0
-  for (let i = 0; i < text.length && qIdx < word.length; i++) {
-    if (text[i] === word[qIdx]) {
-      qIdx++
+    if (!/\s/.test(ch)) {
+      tokens.push({ kind: 'plain', ch })
+      initials += ch
+      compact += ch
     }
   }
-  return qIdx === word.length
+  const entry = { tokens, initials, compact }
+  if (tokenCache.size >= MAX_CACHE) tokenCache.clear()
+  tokenCache.set(key, entry)
+  return entry
 }
 
 /**
- * Fuzzy match, **one or more words**: whitespace splits the query and every word must match
- * (AND, order-independent). So `中文 逆序` and `chrome 医生` work even though neither is a single
- * substring, while a one-word query behaves exactly as before.
- *
- * Multi-word is why a space is a normal character in the launcher's search box; it is only an
- * action when a command row is selected (see Launcher.tsx).
+ * Contiguous token match starting at token index `startTi`.
+ * Every consumed character must advance to the adjacent next token — no skipping across
+ * unrelated words and no cross-syllable string concatenation.
+ * Returns 0 on failure, or positive quality (higher = fuller / cleaner match).
+ */
+function scoreTokensFrom(tokens: Token[], word: string, startTi: number): number {
+  if (!word || startTi >= tokens.length) return 0
+  const failed = new Set<string>()
+
+  const visit = (wi: number, ti: number): number => {
+    if (wi >= word.length) return 100
+    if (ti >= tokens.length) return 0
+    const key = `${wi}:${ti}`
+    if (failed.has(key)) return 0
+
+    const token = tokens[ti]
+    if (token.kind === 'plain') {
+      if (word[wi] === token.ch) {
+        const r = visit(wi + 1, ti + 1)
+        if (r > 0) return r
+      }
+      failed.add(key)
+      return 0
+    }
+
+    // Full syllable consumption scores highest.
+    for (const variant of token.variants) {
+      const v = variant.replace(/ü/g, 'v')
+      if (word.startsWith(v, wi)) {
+        const r = visit(wi + v.length, ti + 1)
+        if (r > 0) return r + 20
+      }
+    }
+
+    // Initial letter consumption (pure acronym or mixed acronym/syllable).
+    for (const ini of token.initials) {
+      if (word[wi] === ini) {
+        const r = visit(wi + 1, ti + 1)
+        if (r > 0) return r + 10
+      }
+    }
+
+    // Trailing partial syllable prefix (user still typing last syllable).
+    const rest = word.slice(wi)
+    for (const variant of token.variants) {
+      const v = variant.replace(/ü/g, 'v')
+      if (rest.length < v.length && v.startsWith(rest)) {
+        return 60
+      }
+    }
+
+    failed.add(key)
+    return 0
+  }
+
+  return visit(0, startTi)
+}
+
+/** Best contiguous pinyin score on a phrase; position 0 (prefix) scores higher than mid-phrase hits. */
+function scorePinyin(phrase: string, word: string): number {
+  const entry = getTokens(phrase)
+  const w = word.replace(/ü/g, 'v')
+  let best = 0
+  for (let ti = 0; ti < entry.tokens.length; ti++) {
+    // Only start at word-ish boundaries (skip mid-English-word starts for performance & precision).
+    const quality = scoreTokensFrom(entry.tokens, w, ti)
+    if (!quality) continue
+    const posFactor = ti === 0 ? 80 : ti * -2 + 40
+    const score = quality + posFactor
+    if (score > best) best = score
+  }
+  return best
+}
+
+/** Score one word against one phrase. 0 = no match. */
+function scoreWordOnPhrase(phrase: string, word: string): number {
+  if (!phrase) return 0
+  const lower = phrase.toLowerCase()
+  if (lower === word) return 1000
+  if (lower.startsWith(word)) return 920
+  // Substring at a token/word boundary (after space) ranks above arbitrary inner substring.
+  const idx = lower.indexOf(word)
+  if (idx > 0) return lower[idx - 1] === ' ' ? 860 : 780
+
+  const p = scorePinyin(phrase, word)
+  if (p > 0) return 500 + p
+  return 0
+}
+
+/**
+ * Ranked match score (0 = no match, higher = better). Matches on `text` (title/name) rank well
+ * above matches buried inside `extraKeywords` (descriptions etc.).
+ */
+export function matchScore(text: string, query: string, extraKeywords = ''): number {
+  const q = query.trim().toLowerCase()
+  if (!q) return 1
+  const words = q.split(/\s+/).filter(Boolean)
+  if (!words.length) return 1
+
+  let total = 0
+  let allInName = true
+  for (const w of words) {
+    const nameScore = scoreWordOnPhrase(text, w)
+    const kwScore = scoreWordOnPhrase(extraKeywords, w)
+    // Name (title) matches weigh 4x so name pinyin hits beat description hits cleanly.
+    const best = Math.max(nameScore * 4, kwScore)
+    if (best === 0) return 0
+    if (nameScore === 0) allInName = false
+    total += best
+  }
+  // Bonus when query literally matches a word/phrase of the title, or all words hit the title.
+  if (allInName) total += 400
+  return total
+}
+
+/**
+ * Fuzzy match supporting Chinese characters, pinyin initials (`hd`), full pinyin (`handian`),
+ * mixed initial/syllable (`hdian`, `hand`), `ü`/`v` variants, and multi-word AND (`han dian`).
  */
 export function fuzzyMatch(text: string, query: string, extraKeywords = ''): boolean {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return true
-
-  const cleanText = text.toLowerCase()
-  const cleanKeywords = extraKeywords ? extraKeywords.toLowerCase() : ''
-  const initials = getPinyinInitials(text)
-  return words.every((word) => wordMatches(cleanText, cleanKeywords, initials, word))
+  return matchScore(text, query, extraKeywords) > 0
 }

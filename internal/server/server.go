@@ -175,9 +175,9 @@ func NewHandler(deps Dependencies) http.Handler {
 			if icon == "" {
 				icon = "plugin"
 			}
-			keywords := ""
+			keywords := p.Keywords
 			if p.ID == "clipboard" {
-				keywords = "clipboard cb paste history 剪贴板 历史 粘贴 复制"
+				keywords = strings.TrimSpace(keywords + " clipboard cb paste history 剪贴板 历史 粘贴 复制")
 			}
 			tools = append(tools, ToolEntry{
 				ID:          p.ID,

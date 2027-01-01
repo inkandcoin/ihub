@@ -17,7 +17,7 @@ import {
   type LauncherCommand,
   type ParsedCommand,
 } from '../commandPalette'
-import { fuzzyMatch } from '../searchUtils'
+import { matchScore } from '../searchUtils'
 import { Icon } from './icons/Icon'
 import { isImageIcon, ToolIcon } from './icons/ToolIcon'
 import { useI18n } from '../i18n'
@@ -190,7 +190,6 @@ export default function Launcher({
   /** Library HTML capsules (`/api/capsules`, capsules_dir is auto-scanned: no manifest, just drop files in) */
   const [vaultCapsules, setVaultCapsules] = useState<VaultCapsule[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const [loadingApps, setLoadingApps] = useState(true)
   /** Human-readable error when opening a capsule fails (shown in the footer, list is kept) */
   const [openError, setOpenError] = useState('')
   /** Declared CLI commands (`/api/commands`): typing one plus a space turns the box into a command line */
@@ -235,13 +234,9 @@ export default function Launcher({
     async function load() {
       try {
         const list = await desktopBridge.getApps()
-        if (active) {
-          setApps(list)
-          setLoadingApps(false)
-        }
+        if (active) setApps(list)
       } catch (e) {
         console.warn('failed to load Mac apps', e)
-        if (active) setLoadingApps(false)
       }
     }
     void load()
@@ -560,14 +555,19 @@ export default function Launcher({
       commands.find((entry) => entry.tool === tool.id) ??
       (tool.command ? commands.find((entry) => entry.command === tool.command) : undefined)
 
-    const matchingTools = orderedBuiltinTools.filter((tool) => {
-      const linked = commandForTool(tool)
-      return fuzzyMatch(
-        tool.name,
-        q,
-        `${tool.keywords} ${tool.description} ${linked?.command ?? ''} ${tool.command ?? ''}`,
-      )
-    })
+    const matchingTools = orderedBuiltinTools
+      .map((tool) => {
+        const linked = commandForTool(tool)
+        const score = matchScore(
+          tool.name,
+          q,
+          `${tool.keywords} ${linked?.command ?? ''} ${tool.command ?? ''}`,
+        )
+        return { tool, score }
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.tool)
 
     // Command candidates: merged into their matching tool row below (one row per plugin).
     // Standalone command rows are only emitted when no matching tool row will carry the command.
@@ -607,36 +607,44 @@ export default function Launcher({
     }
 
     // 3. Library HTML capsules (capsules_dir is auto-scanned: dropped in = appears, deleted = gone)
-    for (const capsule of vaultCapsules) {
+    const scoredCapsules = vaultCapsules
+      .map((capsule) => {
+        const title = vaultCapsuleTitle(capsule)
+        const keywords = `${capsule.name} ${capsule.relpath} ${capsule.url_path} ${capsule.title ?? ''} ${capsule.description ?? ''} html htm 胶囊 capsule`
+        return { capsule, score: matchScore(title, q, keywords) }
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+    for (const { capsule } of scoredCapsules) {
       const title = vaultCapsuleTitle(capsule)
-      // Keywords = filename + path + bookmark title + page description (description words can match too).
-      const keywords = `${capsule.name} ${capsule.relpath} ${capsule.url_path} ${capsule.title ?? ''} ${capsule.description ?? ''} html htm 胶囊 capsule`
-      if (fuzzyMatch(title, q, keywords)) {
-        items.push({
-          type: 'vault_capsule',
-          id: `vault_${capsule.relpath}`,
-          title,
-          subtitle: capsule.relpath,
-          icon: 'capsule',
-          iconSrc: capsule.icon || undefined,
-          capsule,
-        })
-      }
+      items.push({
+        type: 'vault_capsule',
+        id: `vault_${capsule.relpath}`,
+        title,
+        subtitle: capsule.relpath,
+        icon: 'capsule',
+        iconSrc: capsule.icon || undefined,
+        capsule,
+      })
     }
 
     // 4. Mac applications
-    for (const app of apps) {
-      const matchName = fuzzyMatch(app.display_name, q, app.name + ' ' + (app.bundle_id ?? ''))
-      if (matchName) {
-        items.push({
-          type: 'mac_app',
-          id: `app_${app.id}`,
-          title: app.display_name,
-          subtitle: app.path,
-          icon: app.icon,
-          app,
-        })
-      }
+    const scoredApps = apps
+      .map((app) => ({
+        app,
+        score: matchScore(app.display_name, q, `${app.name} ${app.bundle_id ?? ''}`),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+    for (const { app } of scoredApps) {
+      items.push({
+        type: 'mac_app',
+        id: `app_${app.id}`,
+        title: app.display_name,
+        subtitle: app.path,
+        icon: app.icon,
+        app,
+      })
     }
 
     return { matchedItems: items }
@@ -1547,105 +1555,74 @@ export default function Launcher({
       )}
 
       <div className="ui-launcher__foot">
-        <div className="flex items-center gap-3">
+        <div className="ui-foot-group">
+          {imeBlocked ? (
+            <span className="ui-foot-item text-[var(--ink-warn-text)]" data-ime-blocked>
+              <Icon name="info" size={12} /> {t('launcher.commandImeBlocked')}
+            </span>
+          ) : stageTool ? (
+            <span className="ui-foot-item" data-stage-hint>
+              <kbd className="ui-kbd">↵</kbd> {t('launcher.stageSubmit')}
+            </span>
+          ) : inCommandMode && parsedCommand ? (
+            running ? (
+              <span className="ui-foot-item">
+                <Icon name="refresh" size={12} /> {t('launcher.commandRunning')}
+              </span>
+            ) : parsedCommand.ready ? (
+              <span className="ui-foot-item" title={t('launcher.commandRunHint')}>
+                <kbd className="ui-kbd">↵</kbd> {t('launcher.run')}
+              </span>
+            ) : (
+              <span className="ui-foot-item ui-foot-truncate" data-command-hint title={missingHint}>
+                <Icon name="info" size={12} /> {missingHint}
+              </span>
+            )
+          ) : null}
+          {!stageTool && !(inCommandMode && parsedCommand && !parsedCommand.ready) && (
+            <span className="ui-foot-item">
+              <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
+            </span>
+          )}
           {stageTool && (
-            <span className="flex items-center gap-1" data-stage-hint>
-              {imeBlocked ? (
-                <span className="flex items-center gap-1" data-ime-blocked>
-                  <Icon name="info" size={12} /> {t('launcher.commandImeBlocked')}
-                </span>
-              ) : (
-                <>
-                  <kbd className="ui-kbd">↵</kbd> {t('launcher.stageSubmit')}
-                </>
-              )}
+            <span className="ui-foot-item">
+              <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
             </span>
           )}
-          {!stageTool && inCommandMode && parsedCommand && (
-            <span className="flex items-center gap-1" data-command-hint>
-              {imeBlocked ? (
-                <span className="flex items-center gap-1" data-ime-blocked>
-                  <Icon name="info" size={12} /> {t('launcher.commandImeBlocked')}
-                </span>
-              ) : running ? (
-                <>
-                  <Icon name="refresh" size={12} /> {t('launcher.commandRunning')}
-                </>
-              ) : parsedCommand.ready ? (
-                <span className="flex items-center gap-1" title={t('launcher.commandRunHint')}>
-                  <kbd className="ui-kbd">↵</kbd> {t('launcher.run')}
-                </span>
-              ) : (
-                <>
-                  <Icon name="info" size={12} /> {missingHint}
-                </>
-              )}
-            </span>
-          )}
-          <span className="flex items-center gap-1">
-            <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
-          </span>
-          <span className="flex items-center gap-1">
-            <kbd className="ui-kbd">↵</kbd> {stageTool ? t('launcher.stageSubmit') : t('launcher.open')}
-          </span>
-          {(resultPanelUrl ||
-            (matchedItems[selectedIndex]?.type === 'builtin_tool' &&
-              Boolean(
-                matchedItems[selectedIndex].tool.panel ||
-                  matchedItems[selectedIndex].commandEntry?.panel,
-              )) ||
-            (matchedItems[selectedIndex]?.type === 'command' &&
-              Boolean(matchedItems[selectedIndex].command.panel))) && (
-            <span className="flex items-center gap-1">
-              <kbd className="ui-kbd">⌘O</kbd> {t('launcher.commandOpenPanelShort')}
-            </span>
-          )}
-          <span className="flex items-center gap-1">
+          <span className="ui-foot-item">
             <kbd className="ui-kbd">Esc</kbd>{' '}
             {stageTool ? t('quickPanel.backShort') : result ? t('launcher.commandCloseResult') : t('launcher.exit')}
           </span>
-          <button
-            onClick={() => onSelectTool('dashboard')}
-            title={t('launcher.backToWorkbench')}
-            className="flex items-center gap-1 hover:text-[var(--ink-text)] transition-colors"
-          >
-            <Icon name="home" size={12} />
-            <span>{t('launcher.workbench')}</span>
-          </button>
-          <button
-            onClick={onEditHotkey}
-            title={t('launcher.editHotkeyTooltip')}
-            className="flex items-center gap-1 hover:text-[var(--ink-text)] transition-colors"
-          >
-            <kbd className="ui-kbd">{formatHotkey(hotkey)}</kbd> {t('launcher.globalWake')}
-          </button>
-          <button
-            onClick={onOpenSettings}
-            title={t('launcher.openSettingsTooltip')}
-            className="flex items-center gap-1 hover:text-[var(--ink-text)] transition-colors"
-          >
-            <kbd className="ui-kbd">⌘,</kbd> {t('launcher.settings')}
-          </button>
         </div>
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="ui-foot-group ui-foot-right">
           {(apiError || openError) && (
-            <span
-              className="text-[var(--ink-warn-text)] truncate max-w-[300px] flex items-center gap-1"
-              title={apiError || openError}
-            >
-              <Icon name="warning" size={12} />
-              {apiError || openError}
+            <span className="ui-foot-item truncate text-[var(--ink-warn-text)]" title={apiError || openError}>
+              <Icon name="warning" size={12} /> {apiError || openError}
             </span>
           )}
-          <span className="truncate">
-            {t('launcher.footerCounts', {
-              tools: builtinTools.length,
-              capsules: vaultCapsules.length,
-            })}
-            {loadingApps
-              ? t('launcher.scanningApps')
-              : t('launcher.macApps', { count: apps.length })}
-          </span>
+          {(stageTool ||
+            resultPanelUrl ||
+            (matchedItems[selectedIndex]?.type === 'builtin_tool' &&
+              Boolean(matchedItems[selectedIndex].tool.panel || matchedItems[selectedIndex].commandEntry?.panel)) ||
+            (matchedItems[selectedIndex]?.type === 'command' &&
+              Boolean(matchedItems[selectedIndex].command.panel))) && (
+            <span className="ui-foot-item">
+              <kbd className="ui-kbd">⌘O</kbd> {t('launcher.commandOpenPanelShort')}
+            </span>
+          )}
+          {!stageTool && (
+            <span className="ui-foot-item hidden xl:inline-flex">
+              {t('launcher.footerCounts', { tools: builtinTools.length, capsules: vaultCapsules.length })}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onEditHotkey}
+            title={t('launcher.editHotkeyTooltip')}
+            className="ui-foot-btn"
+          >
+            <kbd className="ui-kbd">{formatHotkey(hotkey).replace(/\s+/g, '')}</kbd>
+          </button>
         </div>
       </div>
     </div>

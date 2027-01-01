@@ -434,6 +434,7 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 			Version:                   mf.Version,
 			Name:                      mf.Name.Resolve(locale, mf.ID),
 			Description:               mf.Description.Resolve(locale, ""),
+			Keywords:                  strings.TrimSpace(mf.Name.Resolve("zh-CN", "") + " " + mf.Name.Resolve("en", "") + " " + mf.Description.Resolve("zh-CN", "") + " " + mf.Description.Resolve("en", "")),
 			Enabled:                   !disabled[mf.ID],
 			Running:                   runningSnap[mf.ID],
 			Dir:                       d.dir,

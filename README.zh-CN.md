@@ -9,7 +9,7 @@
 - **单一 Go 底座，兼顾桌面端与无桌面服务端**：一套代码即可无 cgo（`-tags purego`）构建 macOS / Windows / Linux 原生桌面应用，并直接通过官方 Server Build（`-tags server`）编出约 **11 MB** 静态 Linux 二进制部署到 Docker / 家庭服务器提供 Web 版。
 - **低内存双策略 WebView 生命周期（日常静默 ~26–36 MiB）**：
   - **常驻层（零 WebView）**：系统托盘、全局快捷键、本地 HTTP 服务，平时 0 插件进程。
-  - **启动器轻窗（`NSPanel` WebView）**：非激活跨全屏浮窗，完整支持中文拼音 IME 与富预览；关闭先隐藏实现高频连用 0 ms 瞬开，连续空闲超过阈值后自动销毁释放。
+  - **启动器轻窗（`NSPanel` WebView）**：非激活跨全屏浮窗，完整支持中文拼音 IME 与富预览；关闭先隐藏实现高频连用 0 ms 瞬开，连续空闲超过阈值后自动销毁释放。搜索支持拼音首字母（`hd`）、全拼（`handian`）与首字母全拼混输（`hdian`）。
   - **信息墙重窗（按需 WebView）**：关闭即刻销毁、打开再创建，配合 `localStorage` 首屏缓存。
 - **语言无关的按需插件网关**：
   - 目录即插件：`~/.ihub/plugins/<id>/` 包含 `manifest.json`、任意语言的可执行后端、可选静态前端 `panel/`。

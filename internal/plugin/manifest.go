@@ -65,6 +65,7 @@ type Info struct {
 	Version                   string   `json:"version"`
 	Name                      string   `json:"name"`
 	Description               string   `json:"description"`
+	Keywords                  string   `json:"keywords,omitempty"`
 	Enabled                   bool     `json:"enabled"`
 	Running                   bool     `json:"running"`
 	Dir                       string   `json:"dir"`

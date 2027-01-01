@@ -9,7 +9,7 @@ A lightweight, low-memory, local-first personal desktop launcher, information wa
 - **Single Go Core, Desktop & Headless Server**: One codebase compiles to a native macOS/Windows/Linux desktop app (`CGO_ENABLED=0 -tags purego`) and an ~11 MB static headless server (`-tags server`) for Docker / self-hosted Web access.
 - **Low-Memory Hybrid WebView Lifecycle (~26–36 MiB Idle)**:
   - **Resident Layer (0 WebView)**: System tray, global hotkey (`Option+Shift+Space` / configurable), local HTTP API, and zero resident plugin processes.
-  - **Launcher Panel (`NSPanel` WebView)**: Non-activating floating launcher with full CJK IME & rich preview; hides on `Esc`/blur for 0 ms repeat opens and automatically destroys itself after an idle timeout.
+  - **Launcher Panel (`NSPanel` WebView)**: Non-activating floating launcher with full CJK IME & rich preview; hides on `Esc`/blur for 0 ms repeat opens and automatically destroys itself after an idle timeout. Search supports pinyin initials (`hd`), full pinyin (`handian`), and mixed initial/syllable (`hdian`).
   - **Information Wall (On-Demand WebView)**: Destroyed immediately on close and recreated on demand with `localStorage` instant-paint caching.
 - **Language-Agnostic On-Demand Plugin Gateway**:
   - Plugins live in `~/.ihub/plugins/<id>/` (`manifest.json`, optional executable in any language, optional static `panel/`).
