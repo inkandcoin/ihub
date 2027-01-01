@@ -83,7 +83,7 @@ func builtinSpecs(paths config.Paths, sharedCards *cards.Store) map[string]built
 	)
 
 	httpEntry := entry(
-		"httpjson", "process", "globe", 60,
+		"httpjson", "process", "braces", 60,
 		[]string{"/api/httpjson"},
 		bi("JSON Cards", "JSON 卡片"),
 		bi("JSON Cards", "JSON 卡片"),

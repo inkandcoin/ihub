@@ -821,9 +821,16 @@ function IconTile({
 }) {
   const { t } = useI18n()
   const [imgFailed, setImgFailed] = useState(false)
+  useEffect(() => {
+    setImgFailed(false)
+  }, [item.icon])
   const isApp = item.kind === 'app'
   const isExternal = item.kind === 'capsule' || item.kind === 'bookmark'
   const isImage = !imgFailed && /^(data:|https?:|\/|\.\/)/.test(item.icon)
+  const iconSrc =
+    item.icon.startsWith('/api/') || item.icon.startsWith('/plugins/')
+      ? apiUrl(item.icon)
+      : item.icon
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (editMode) {
@@ -865,7 +872,7 @@ function IconTile({
       {isImage ? (
         <img
           className="bento-icon__img"
-          src={item.icon}
+          src={iconSrc}
           alt=""
           aria-hidden="true"
           onError={() => setImgFailed(true)}
@@ -1024,15 +1031,20 @@ function FolderTile({
       }}
     >
       <span className="bento-folder__grid" aria-hidden="true">
-        {members.slice(0, 4).map((m) =>
-          /^(data:|https?:|\/api\/)/.test(m.icon) ? (
-            <img key={m.id} className="bento-folder__mini" src={m.icon} alt="" />
+        {members.slice(0, 4).map((m) => {
+          const isImg = /^(data:|https?:|\/|\.\/)/.test(m.icon)
+          const src =
+            m.icon.startsWith('/api/') || m.icon.startsWith('/plugins/')
+              ? apiUrl(m.icon)
+              : m.icon
+          return isImg ? (
+            <img key={m.id} className="bento-folder__mini" src={src} alt="" />
           ) : (
             <span key={m.id} className="bento-folder__mini">
               <ToolIcon icon={m.icon} fallback="plugin" size={15} />
             </span>
-          ),
-        )}
+          )
+        })}
       </span>
       <span className="bento-icon__label" data-folder-label={folder.id}>
         {folder.name}
@@ -1113,8 +1125,16 @@ function FolderOverlay({
               onClick={() => onOpenMember(m)}
               title={t('dashboard.folder.openMember', { name: m.name })}
             >
-              {/^(data:|https?:)/.test(m.icon) ? (
-                <img className="bento-folder__mini" src={m.icon} alt="" />
+              {/^(data:|https?:|\/|\.\/)/.test(m.icon) ? (
+                <img
+                  className="bento-folder__mini"
+                  src={
+                    m.icon.startsWith('/api/') || m.icon.startsWith('/plugins/')
+                      ? apiUrl(m.icon)
+                      : m.icon
+                  }
+                  alt=""
+                />
               ) : (
                 <span className="bento-folder__mini">
                   <ToolIcon icon={m.icon} fallback="plugin" size={15} />
@@ -1702,7 +1722,7 @@ export default function Dashboard({
       .map<IconTileData>((t) => ({
         id: `tool:${t.id}`,
         name: t.name,
-        icon: t.icon || 'plugin',
+        icon: t.app_icon || t.icon || 'plugin',
         href: `/apps/${t.id}`,
         kind: 'app' as const,
       })),

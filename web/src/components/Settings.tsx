@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   api,
   ApiError,
@@ -16,11 +16,14 @@ import { Icon, type IconName } from './icons/Icon'
 import { ToolIcon } from './icons/ToolIcon'
 import '../settings.css'
 
+const CapsulesSection = lazy(() => import('./settings/CapsulesSection'))
+
 interface SettingsProps {
   onBack?: () => void
+  initialTab?: SettingsTab
 }
 
-type SettingsTab = 'general' | 'plugins' | 'system'
+type SettingsTab = 'general' | 'plugins' | 'capsules' | 'system'
 type PluginsSubTab = 'installed' | 'catalog' | 'install'
 type PluginFilter = 'all' | 'running' | 'inprocess' | 'disabled' | 'external'
 type ToastTone = 'ok' | 'error'
@@ -103,11 +106,11 @@ function ModalDialog({
   )
 }
 
-export default function Settings({ onBack }: SettingsProps) {
+export default function Settings({ onBack, initialTab = 'general' }: SettingsProps) {
   const { lang, setLang } = useI18n()
   const zh = lang === 'zh-CN'
 
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general')
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
   const [pluginsSubTab, setPluginsSubTab] = useState<PluginsSubTab>('installed')
   const [pluginFilter, setPluginFilter] = useState<PluginFilter>('all')
   const [pluginQuery, setPluginQuery] = useState('')
@@ -509,6 +512,7 @@ export default function Settings({ onBack }: SettingsProps) {
   const navItems: { id: SettingsTab; label: string; icon: IconName; count?: number }[] = [
     { id: 'general', label: zh ? '常规' : 'General', icon: 'palette' },
     { id: 'plugins', label: zh ? '插件' : 'Plugins', icon: 'plugin', count: plugins.length },
+    { id: 'capsules', label: zh ? '胶囊' : 'Capsules', icon: 'capsule' },
     { id: 'system', label: zh ? '系统与安全' : 'System', icon: 'shield' },
   ]
 
@@ -1196,6 +1200,13 @@ export default function Settings({ onBack }: SettingsProps) {
               </>
             )}
           </>
+        )}
+
+        {/* ── Tab: Capsules Library ─────────────────────────────── */}
+        {activeTab === 'capsules' && (
+          <Suspense fallback={<div className="ui-meta" style={{ padding: 24 }}>{zh ? '正在加载胶囊管理…' : 'Loading capsules…'}</div>}>
+            <CapsulesSection zh={zh} notify={notify} runMgmt={runMgmt} />
+          </Suspense>
         )}
 
         {/* ── Tab: System & Security ────────────────────────────── */}

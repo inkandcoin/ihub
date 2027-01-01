@@ -445,6 +445,7 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 			APIPrefixes:               mf.APIPrefixes,
 			TileCount:                 len(mf.Tiles),
 			Icon:                      mf.Icon,
+			AppIcon:                   m.resolveAppIconURL(d),
 			Runtime:                   m.effectiveRuntime(mf, cfg.Plugins.Runtime),
 			CanInProcess:              hasBuiltin(m.builtins, mf.ID),
 			InProcessOnly:             mf.InProcessOnly,
@@ -528,6 +529,104 @@ func (m *Manager) ResolvePanelFile(id, rel string) (string, error) {
 		return "", ErrNotFound
 	}
 	return target, nil
+}
+
+func isExternalIconURI(raw string) bool {
+	l := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "data:")
+}
+
+func isAllowedIconExt(rel string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(rel))) {
+	case ".svg", ".png", ".webp", ".jpg", ".jpeg":
+		return true
+	default:
+		return false
+	}
+}
+
+func iconContentType(rel string) string {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(rel))) {
+	case ".svg":
+		return "image/svg+xml; charset=utf-8"
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+func (m *Manager) resolveAppIconURL(d discoveredPlugin) string {
+	raw := strings.TrimSpace(d.manifest.AppIcon)
+	if raw != "" {
+		if isExternalIconURI(raw) {
+			return raw
+		}
+		if d.dir != "" && isAllowedIconExt(raw) {
+			if target, err := resolveSafeSubpath(d.dir, raw); err == nil {
+				if st, err := os.Stat(target); err == nil && !st.IsDir() {
+					return fmt.Sprintf("/plugins/%s/icon", d.manifest.ID)
+				}
+			}
+		}
+	}
+	if d.dir != "" {
+		if target, err := resolveSafeSubpath(d.dir, "icon.svg"); err == nil {
+			if st, err := os.Stat(target); err == nil && !st.IsDir() {
+				return fmt.Sprintf("/plugins/%s/icon", d.manifest.ID)
+			}
+		}
+	}
+	if _, ok := builtinAppIcon(d.manifest.ID); ok {
+		return fmt.Sprintf("/plugins/%s/icon", d.manifest.ID)
+	}
+	return ""
+}
+
+// ResolveAppIcon reads a plugin's app icon asset (explicit app_icon relative file,
+// auto-discovered icon.svg in the plugin root, or embedded built-in SVG).
+func (m *Manager) ResolveAppIcon(id string) ([]byte, string, error) {
+	d, ok := m.find(id)
+	if !ok {
+		return nil, "", ErrNotFound
+	}
+	readLocal := func(rel string) ([]byte, string, error) {
+		if d.dir == "" || !isAllowedIconExt(rel) {
+			return nil, "", ErrNotFound
+		}
+		target, err := resolveSafeSubpath(d.dir, rel)
+		if err != nil {
+			return nil, "", err
+		}
+		st, err := os.Stat(target)
+		if err != nil || st.IsDir() {
+			return nil, "", ErrNotFound
+		}
+		if st.Size() > 512*1024 {
+			return nil, "", ErrInvalidPath
+		}
+		data, err := os.ReadFile(target)
+		if err != nil {
+			return nil, "", err
+		}
+		return data, iconContentType(rel), nil
+	}
+	if raw := strings.TrimSpace(d.manifest.AppIcon); raw != "" && !isExternalIconURI(raw) {
+		if data, ct, err := readLocal(raw); err == nil {
+			return data, ct, nil
+		}
+	}
+	if data, ct, err := readLocal("icon.svg"); err == nil {
+		return data, ct, nil
+	}
+	if data, ok := builtinAppIcon(d.manifest.ID); ok {
+		return data, "image/svg+xml; charset=utf-8", nil
+	}
+	return nil, "", ErrNotFound
 }
 
 // ProxyRequest wakes the plugin on demand (with readiness wait) and proxies the HTTP/SSE request.

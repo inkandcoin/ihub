@@ -56,11 +56,20 @@ function initialViewMode(): ViewMode {
   return 'workbench'
 }
 
+type SettingsTabId = 'general' | 'plugins' | 'capsules' | 'system'
+function initialSettingsTab(): SettingsTabId {
+  if (typeof window === 'undefined') return 'general'
+  const t = new URLSearchParams(window.location.search).get('tab')
+  if (t === 'capsules' || t === 'plugins' || t === 'system') return t
+  return 'general'
+}
+
 export default function App() {
   const { t, lang, setLang } = useI18n()
   const appName = useAppName()
 
   const [viewMode, setViewMode] = useState<ViewMode>(initialViewMode)
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>(initialSettingsTab)
   const [activeToolId, setActiveToolId] = useState<string>(() => {
     if (typeof window === 'undefined') return 'dashboard'
     return new URLSearchParams(window.location.search).get('tool') || 'dashboard'
@@ -259,6 +268,12 @@ export default function App() {
   const handleSelectTool = useCallback(
     (toolId: string) => {
       if (toolId === 'settings') {
+        setSettingsTab('general')
+        setViewMode('settings')
+        return
+      }
+      if (toolId === 'capsules') {
+        setSettingsTab('capsules')
         setViewMode('settings')
         return
       }
@@ -355,6 +370,7 @@ export default function App() {
       id: tool.id,
       name: tool.name,
       icon: tool.icon,
+      app_icon: tool.app_icon,
       description: tool.description,
       keywords: tool.keywords ?? tool.id,
       ready: tool.ready,
@@ -662,7 +678,7 @@ export default function App() {
           <div className={`flex-1 min-h-0 ${activeTool?.panel && activeToolId !== 'services' && activeToolId !== 'links' && activeToolId !== 'rss' && activeToolId !== 'vitals' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto [scrollbar-gutter:stable] relative'}`}>
             <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
               {viewMode === 'settings' ? (
-                <Settings onBack={() => setViewMode('workbench')} />
+                <Settings onBack={() => setViewMode('workbench')} initialTab={settingsTab} />
               ) : activeToolId === 'clipboard' ? (
                 <ClipboardPanel />
               ) : activeToolId === 'services' ? (

@@ -1,19 +1,16 @@
-// Renders a tool/plugin/capsule icon: a known drawn-icon name, an image (data: / https: URL), or a
-// short text label (an emoji such as 📄, or a couple of CJK characters).
+// Renders a tool/plugin/capsule icon: a known drawn-icon name, an image (data: / https: / relative /plugins/... URL),
+// or a short text label (an emoji such as 📄, or a couple of CJK characters).
 //
 // Why the text kind exists: a capsule's **declared** icon (the `capsules.json` overlay, Settings →
-// capsules) is cheapest as an emoji, while a scraped `<link rel=icon>` is an image. Rendering the
-// emoji as `<img src="📄">` fails silently, so the value is classified once here and every surface
-// (launcher, wall, settings list) draws the same thing.
+// capsules) is cheapest as an emoji, while a scraped `<link rel=icon>` or plugin `app_icon` is an image.
+// Rendering the emoji as `<img src="📄">` fails silently, so the value is classified once here and every
+// surface (launcher, wall, settings list) draws the same thing.
 import { useState } from 'react'
+import { apiUrl } from '../../backendUrl'
 import { Icon, ICON_NAME_SET, type IconName } from './Icon'
 
 /**
  * Known drawn names, taken from the icon registry itself — never a second hand-kept list.
- *
- * A hand-kept subset here was the reason several tools drew the generic plug while looking perfectly
- * fine in `Icon.tsx` (measured: 书签 `link`, JSON 卡片/网络地球仪 `globe`, 行情/算力账本
- * `arrowUpRight`, Agent 办公室 `bot` — five of seventeen sidebar entries). See `ICON_NAMES`.
  */
 const NAMES = ICON_NAME_SET
 
@@ -22,18 +19,28 @@ export type ResolvedIcon =
   | { kind: 'image'; src: string }
   | { kind: 'text'; text: string }
 
+const IMAGE_URL_RE = /^(data:|https?:|\/|\.\/)/
+
 /** Non-ASCII + short = a label/emoji. ASCII stays a name (so an unknown ASCII name still falls back). */
 function isTextLabel(value: string): boolean {
-  return value.length <= 16 && /[^\x00-\x7f]/.test(value) && !/^(data:|https?:)/.test(value)
+  return value.length <= 16 && /[^\x00-\x7f]/.test(value) && !IMAGE_URL_RE.test(value)
 }
 
 export function resolveIcon(raw: string | undefined | null, fallback: IconName = 'info'): ResolvedIcon {
   const value = (raw ?? '').trim()
   if (!value) return { kind: 'name', name: fallback }
   if (NAMES.has(value)) return { kind: 'name', name: value as IconName }
-  if (/^(data:|https?:)/.test(value)) return { kind: 'image', src: value }
+  if (IMAGE_URL_RE.test(value)) {
+    const src = value.startsWith('/plugins/') || value.startsWith('/api/') ? apiUrl(value) : value
+    return { kind: 'image', src }
+  }
   if (isTextLabel(value)) return { kind: 'text', text: value }
   return { kind: 'name', name: fallback }
+}
+
+/** True when `raw` resolves to a full-bleed image asset (e.g. plugin `app_icon` or capsule favicon). */
+export function isImageIcon(raw: string | undefined | null): boolean {
+  return resolveIcon(raw).kind === 'image'
 }
 
 export function ToolIcon({

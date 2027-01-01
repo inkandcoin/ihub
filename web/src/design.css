@@ -565,6 +565,11 @@ svg {
   color: var(--ink-text-2);
 }
 
+.ui-launcher__icon--bare {
+  background: transparent;
+  border-color: transparent;
+}
+
 .ui-launcher__icon img {
   width: 100%;
   height: 100%;

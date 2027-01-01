@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +110,7 @@ type ToolEntry struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Icon        string `json:"icon"`
+	AppIcon     string `json:"app_icon,omitempty"`
 	Description string `json:"description"`
 	Keywords    string `json:"keywords,omitempty"`
 	Ready       bool   `json:"ready"`
@@ -169,7 +172,7 @@ func NewHandler(deps Dependencies) http.Handler {
 			}
 			icon := p.Icon
 			if icon == "" {
-				icon = "plug"
+				icon = "plugin"
 			}
 			keywords := ""
 			if p.ID == "clipboard" {
@@ -179,6 +182,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				ID:          p.ID,
 				Name:        p.Name,
 				Icon:        icon,
+				AppIcon:     p.AppIcon,
 				Description: p.Description,
 				Keywords:    keywords,
 				Ready:       true,
@@ -340,6 +344,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				"recent_tools":           cfg.Launcher.RecentTools,
 				"capsules_dir":           cfg.Capsules.Dir,
 				"capsules_connect_hosts": cfg.Capsules.ConnectHosts,
+				"capsules_enabled":       cfg.Capsules.Enabled == nil || *cfg.Capsules.Enabled,
 				"panel_isolation":        cfg.Plugins.PanelIsolation,
 				"hotkeys": map[string]string{
 					"toggle_panel": cfg.Launcher.Hotkey,
@@ -369,7 +374,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				updates[k] = v
 			}
 		}
-		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "sidebar_open_on_start", "favorite_tools", "recent_tools", "panel_isolation"} {
+		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "sidebar_open_on_start", "favorite_tools", "recent_tools", "panel_isolation", "capsules_dir", "capsules_enabled", "capsules_connect_hosts"} {
 			if v, exists := raw[k]; exists {
 				updates[k] = v
 			}
@@ -407,13 +412,16 @@ func NewHandler(deps Dependencies) http.Handler {
 			"etag":   etag,
 			"config": cfg,
 			"settings": map[string]any{
-				"version":               cfg.Version,
-				"ui_language":           locale,
-				"app_name":              cfg.AppName,
-				"sidebar_open_on_start": cfg.Launcher.SidebarOpenOnStart,
-				"favorite_tools":        cfg.Launcher.FavoriteTools,
-				"recent_tools":          cfg.Launcher.RecentTools,
-				"panel_isolation":       cfg.Plugins.PanelIsolation,
+				"version":                cfg.Version,
+				"ui_language":            locale,
+				"app_name":               cfg.AppName,
+				"sidebar_open_on_start":  cfg.Launcher.SidebarOpenOnStart,
+				"favorite_tools":         cfg.Launcher.FavoriteTools,
+				"recent_tools":           cfg.Launcher.RecentTools,
+				"panel_isolation":        cfg.Plugins.PanelIsolation,
+				"capsules_dir":           cfg.Capsules.Dir,
+				"capsules_enabled":       cfg.Capsules.Enabled == nil || *cfg.Capsules.Enabled,
+				"capsules_connect_hosts": cfg.Capsules.ConnectHosts,
 				"hotkeys": map[string]string{
 					"toggle_panel": cfg.Launcher.Hotkey,
 				},
@@ -421,17 +429,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		})
 	}))
 
-	api.HandleFunc("GET /api/capsules", func(w http.ResponseWriter, r *http.Request) {
-		list := deps.Capsules.List()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":          true,
-			"enabled":     true,
-			"user_dir":    deps.Capsules.Root(),
-			"default_dir": deps.Paths.CapsulesDir,
-			"count":       len(list),
-			"capsules":    list,
-		})
-	})
+	registerCapsuleRoutes(api, deps)
 
 	api.HandleFunc("GET /api/plugins", func(w http.ResponseWriter, r *http.Request) {
 		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
@@ -458,6 +456,18 @@ func NewHandler(deps Dependencies) http.Handler {
 	api.HandleFunc("GET /api/apps", func(w http.ResponseWriter, r *http.Request) {
 		apps := launcher.ScanApps()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "count": len(apps), "apps": apps})
+	})
+
+	api.HandleFunc("GET /api/apps/icon", func(w http.ResponseWriter, r *http.Request) {
+		png, err := launcher.AppIconPNG(r.URL.Query().Get("path"))
+		if err != nil || len(png) == 0 {
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "app icon not found"})
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(png)
 	})
 
 	api.HandleFunc("POST /api/apps/launch", func(w http.ResponseWriter, r *http.Request) {
@@ -586,11 +596,27 @@ func NewHandler(deps Dependencies) http.Handler {
 		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "no-store")
-		if strings.HasSuffix(strings.ToLower(target), ".html") {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		if ext := strings.ToLower(filepath.Ext(target)); ext == ".html" || ext == ".htm" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Security-Policy", capsule.BuildCSP(cfg.Capsules.ConnectHosts))
+		} else {
+			w.Header().Set("Content-Type", nonHTMLContentType(target))
 		}
-		_, _ = w.Write(data)
+		if r.Method != http.MethodHead {
+			_, _ = w.Write(data)
+		}
+	})
+
+	mux.HandleFunc("OPTIONS /capsules/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := deps.Capsules.ResolveSafe(r.PathValue("path")); err != nil {
+			http.Error(w, "invalid capsule path", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("DAV", "1")
+		w.Header().Set("Allow", "GET, HEAD, OPTIONS, PUT")
+		w.Header().Set("MS-Author-Via", "DAV")
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	mux.HandleFunc("PUT /capsules/{path...}", func(w http.ResponseWriter, r *http.Request) {
@@ -615,6 +641,28 @@ func NewHandler(deps Dependencies) http.Handler {
 		}
 		w.Header().Set("ETag", etag)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": rel, "bytes": len(body), "etag": etag})
+	})
+
+	// Plugin app icon asset (SVG/PNG/WebP/JPEG; explicit app_icon, auto-discovered icon.svg, or built-in embed).
+	mux.HandleFunc("GET /plugins/{id}/icon", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := plugin.ValidateID(id); err != nil {
+			http.Error(w, "invalid plugin id", http.StatusBadRequest)
+			return
+		}
+		data, ct, err := deps.Plugins.ResolveAppIcon(id)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if strings.HasPrefix(ct, "image/svg+xml") {
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+		}
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
 	})
 
 	// Fallback path-based plugin panel & API proxy (used on remote hosts where *.plugins.localhost is unavailable).
@@ -879,6 +927,8 @@ func resolveOpenTarget(reqBase, tool, path, rawURL string) (string, error) {
 			return base + "/", nil
 		case "settings":
 			return base + "/?view=settings", nil
+		case "capsules":
+			return base + "/?view=settings&tab=capsules", nil
 		}
 		if len(t) > 64 || strings.ContainsAny(t, "/\\ \r\n\t") {
 			return "", errors.New("invalid tool id")
@@ -966,6 +1016,56 @@ func applySettingUpdate(doc *yaml.Node, key string, val any) error {
 		if s, ok := val.(string); ok && (s == "subdomain" || s == "off") {
 			return config.SetYAMLPath(doc, []string{"plugins", "panel_isolation"}, scalarNode(s))
 		}
+	case "capsules_dir", "capsules.dir":
+		if s, ok := val.(string); ok {
+			clean := strings.TrimSpace(s)
+			if strings.ContainsAny(clean, "\x00\r\n") {
+				return errors.New("invalid capsules_dir")
+			}
+			return config.SetYAMLPath(doc, []string{"capsules", "dir"}, scalarNode(clean))
+		}
+		return errors.New("capsules_dir must be a string")
+	case "capsules_enabled", "capsules.enabled":
+		if b, ok := val.(bool); ok {
+			n, err := encode(b)
+			if err != nil {
+				return err
+			}
+			return config.SetYAMLPath(doc, []string{"capsules", "enabled"}, n)
+		}
+		return errors.New("capsules_enabled must be a boolean")
+	case "capsules_connect_hosts", "capsules.connect_hosts":
+		var list []string
+		switch v := val.(type) {
+		case []string:
+			list = append(list, v...)
+		case []any:
+			for _, item := range v {
+				s, ok := item.(string)
+				if !ok {
+					return errors.New("capsules_connect_hosts entries must be strings")
+				}
+				list = append(list, s)
+			}
+		default:
+			return errors.New("capsules_connect_hosts must be a list of strings")
+		}
+		cleaned := make([]string, 0, len(list))
+		for _, item := range list {
+			h := strings.TrimSpace(item)
+			if h == "" {
+				continue
+			}
+			if strings.ContainsAny(h, " ;'\"\r\n") || strings.Contains(h, "://") || strings.Contains(h, "*") {
+				return errors.New("invalid connect host (use exact host:port without scheme, spaces or wildcards)")
+			}
+			cleaned = append(cleaned, h)
+		}
+		n, err := encode(cleaned)
+		if err != nil {
+			return err
+		}
+		return config.SetYAMLPath(doc, []string{"capsules", "connect_hosts"}, n)
 	}
 	return nil
 }

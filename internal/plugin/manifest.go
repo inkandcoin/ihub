@@ -52,6 +52,7 @@ type Manifest struct {
 	Tiles                     []TileSpec         `json:"tiles,omitempty"`
 	CLI                       *CLISpec           `json:"cli,omitempty"`
 	Icon                      string             `json:"icon,omitempty"`
+	AppIcon                   string             `json:"app_icon,omitempty"`
 	DefaultRuntime            string             `json:"default_runtime,omitempty"` // inprocess | process (for plugins with an in-process Go handler)
 	InProcessOnly             bool               `json:"inprocess_only,omitempty"`  // plugin must always run in-process (e.g. system clipboard watcher)
 }
@@ -77,6 +78,7 @@ type Info struct {
 	APIPrefixes               []string `json:"api_prefixes,omitempty"`
 	TileCount                 int      `json:"tile_count"`
 	Icon                      string   `json:"icon,omitempty"`
+	AppIcon                   string   `json:"app_icon,omitempty"`
 	Runtime                   string   `json:"runtime"`       // actual runtime mode: inprocess | process
 	CanInProcess              bool     `json:"can_inprocess"` // plugin provides a compiled Go handler
 	InProcessOnly             bool     `json:"inprocess_only"`
@@ -120,6 +122,17 @@ func LoadManifest(dir string) (Manifest, error) {
 	if m.Panel != "" {
 		if _, err := resolveSafeSubpath(dir, m.Panel); err != nil {
 			return Manifest{}, fmt.Errorf("invalid panel path %q in plugin %q: %w", m.Panel, m.ID, err)
+		}
+	}
+	if rawAppIcon := strings.TrimSpace(m.AppIcon); rawAppIcon != "" && !isExternalIconURI(rawAppIcon) {
+		if strings.HasPrefix(rawAppIcon, "/") || strings.HasPrefix(rawAppIcon, "\\") || filepath.IsAbs(rawAppIcon) {
+			return Manifest{}, fmt.Errorf("invalid app_icon path %q in plugin %q: must be relative", rawAppIcon, m.ID)
+		}
+		if !isAllowedIconExt(rawAppIcon) {
+			return Manifest{}, fmt.Errorf("unsupported app_icon extension %q in plugin %q", rawAppIcon, m.ID)
+		}
+		if _, err := resolveSafeSubpath(dir, rawAppIcon); err != nil {
+			return Manifest{}, fmt.Errorf("invalid app_icon path %q in plugin %q: %w", rawAppIcon, m.ID, err)
 		}
 	}
 	if m.CLI != nil {

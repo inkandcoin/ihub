@@ -14,13 +14,14 @@ import {
 } from '../commandPalette'
 import { fuzzyMatch } from '../searchUtils'
 import { Icon } from './icons/Icon'
-import { ToolIcon } from './icons/ToolIcon'
+import { isImageIcon, ToolIcon } from './icons/ToolIcon'
 import { useI18n } from '../i18n'
 
 export interface BuiltinToolItem {
   id: string
   name: string
   icon: string
+  app_icon?: string
   description: string
   keywords: string
   ready?: boolean
@@ -62,6 +63,9 @@ const SETTINGS_QUERIES = ['设置', '设置面板', '偏好', '首选项', 'sett
 /** These jump to the desktop (dashboard is no longer in the tool list, so this row is its search entry) */
 const DESKTOP_QUERIES = ['桌面', 'zhuomian', '主屏', 'desktop', 'home', '信息墙', 'wall']
 
+/** Capsule library management queries (Chinese, pinyin initials, English) */
+const CAPSULES_QUERIES = ['胶囊', '胶囊库', 'jiaonang', 'jiaonangku', 'jn', 'capsule', 'capsules']
+
 type SearchItem =
   | {
       type: 'quick_action'
@@ -77,6 +81,7 @@ type SearchItem =
       title: string
       subtitle: string
       icon: string
+      app_icon?: string
       tool: BuiltinToolItem
       queryArg?: string
     }
@@ -220,7 +225,10 @@ export default function Launcher({
     const load = async () => {
       try {
         const res = await vaultCapsulesApi.list()
-        if (alive) setVaultCapsules(res.capsules.filter((c) => c.enabled !== false))
+        if (alive) {
+          const libOn = res.capsules_enabled !== false
+          setVaultCapsules(libOn ? res.capsules.filter((c) => c.enabled !== false) : [])
+        }
       } catch (e) {
         console.warn('failed to load library capsules', e)
       }
@@ -255,6 +263,17 @@ export default function Launcher({
   useEffect(() => {
     inputRef.current?.focus()
     inputRef.current?.select()
+  }, [])
+
+  // Re-showing a hidden native launcher window should land the cursor back in the
+  // search box even though React stays mounted and mount effects do not re-run.
+  useEffect(() => {
+    if (!isNativeLauncherView()) return
+    const onFocus = () => {
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [])
 
   // Native composition listeners (in addition to the React props): the ref must never get stuck on
@@ -416,6 +435,18 @@ export default function Launcher({
       })
     }
 
+    // 0.6 Capsule library settings shortcut: 胶囊 / jn / capsule all jump straight to the Capsules tab.
+    if (q && CAPSULES_QUERIES.some((keyword) => keyword.includes(q.toLowerCase()))) {
+      items.push({
+        type: 'quick_action',
+        id: 'action_capsules',
+        title: t('launcher.actionOpenCapsules'),
+        subtitle: t('launcher.actionOpenCapsulesSubtitle'),
+        icon: 'capsule',
+        action: () => onSelectTool('capsules'),
+      })
+    }
+
     // Command candidates: an exact command name typed (no space yet) first, then prefix matches.
     // A command never "wins" the list by accident — the row is just a door into command mode.
     // (In command mode the row was already pushed above; implicit fallback keeps going.)
@@ -441,6 +472,7 @@ export default function Launcher({
             tool.command ? ` · ␣ ${t('launcher.commandArguments')}` : ''
           }`,
           icon: tool.icon,
+          app_icon: tool.app_icon,
           tool,
         })
       }
@@ -952,9 +984,17 @@ export default function Launcher({
                 onMouseEnter={() => setSelectedIndex(index)}
                 className={`ui-launcher__row ${isSelected ? 'is-selected' : ''}`}
               >
-                <div className="ui-launcher__icon">
+                <div
+                  className={`ui-launcher__icon${
+                    (item.type === 'mac_app' && item.icon) ||
+                    (item.type === 'builtin_tool' && isImageIcon(item.app_icon)) ||
+                    (item.type === 'vault_capsule' && isImageIcon(item.iconSrc || item.icon))
+                      ? ' ui-launcher__icon--bare'
+                      : ''
+                  }`}
+                >
                   {item.type === 'mac_app' && item.icon ? (
-                    <img src={item.icon} alt="" className="w-8 h-8 object-contain" />
+                    <img src={item.icon} alt="" loading="lazy" className="w-7 h-7 object-contain" />
                   ) : item.type === 'mac_app' ? (
                     <span className="text-sm font-semibold text-neutral-400">
                       {item.title.slice(0, 1).toUpperCase()}
@@ -965,6 +1005,8 @@ export default function Launcher({
                     <ToolIcon icon={item.iconSrc || item.icon} fallback="capsule" size={16} />
                   ) : item.type === 'command_choice' ? (
                     <Icon name="check" size={14} />
+                  ) : item.type === 'builtin_tool' ? (
+                    <ToolIcon icon={item.app_icon || item.icon} fallback="plugin" size={16} />
                   ) : (
                     <ToolIcon icon={item.icon} fallback="plugin" size={16} />
                   )}

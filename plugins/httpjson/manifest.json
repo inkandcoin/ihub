@@ -9,6 +9,7 @@
     "en": "Turn any JSON HTTP endpoint into wall cards with paths and format templates",
     "zh-CN": "把任意 JSON 接口按路径和模板渲染成信息墙指标卡片"
   },
+  "icon": "braces",
   "command": [
     "./httpjson"
   ],

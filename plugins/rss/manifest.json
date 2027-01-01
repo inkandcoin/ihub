@@ -9,6 +9,7 @@
     "en": "Subscribe to RSS / Atom feeds and show the latest headlines on the wall",
     "zh-CN": "订阅 RSS / Atom 源，在信息墙上展示最新标题与摘要"
   },
+  "icon": "rss",
   "command": [
     "./rss"
   ],

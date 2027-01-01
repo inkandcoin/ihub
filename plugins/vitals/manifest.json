@@ -9,6 +9,7 @@
     "en": "Local CPU, memory, disk, network, battery, processes, listening ports and Docker cards",
     "zh-CN": "本机 CPU、内存、磁盘、网络、电池、进程、监听端口与 Docker 状态卡片"
   },
+  "icon": "activity",
   "command": [
     "./vitals"
   ],
