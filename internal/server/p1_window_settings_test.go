@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/inkandcoin/ihub/internal/config"
+	"github.com/inkandcoin/ihub/internal/launcher"
 	"github.com/inkandcoin/ihub/internal/plugin"
 	"github.com/inkandcoin/ihub/internal/wall"
 )
@@ -21,7 +22,9 @@ func TestP1PopoutShortcutsTrayPeekAndNewTab(t *testing.T) {
 	mgr := plugin.NewManager(paths)
 	defer mgr.Close()
 
-	var poppedURL, poppedTitle string
+	var poppedOpts launcher.PopoutOptions
+	var pinTarget, closeTarget string
+	var pinValue bool
 	var reloadedShortcuts map[string]string
 	trayRefreshed := false
 
@@ -31,9 +34,17 @@ func TestP1PopoutShortcutsTrayPeekAndNewTab(t *testing.T) {
 		Plugins: mgr,
 		Mode:    "desktop",
 		WindowHooks: WindowHooks{
-			OpenPopout: func(u, title string) {
-				poppedURL = u
-				poppedTitle = title
+			OpenPopout: func(opts launcher.PopoutOptions) {
+				poppedOpts = opts
+			},
+			SetPopoutPinned: func(targetURL string, aot bool) bool {
+				pinTarget = targetURL
+				pinValue = aot
+				return true
+			},
+			ClosePopout: func(targetURL string) bool {
+				closeTarget = targetURL
+				return true
 			},
 			ReloadShortcuts: func(m map[string]string) {
 				reloadedShortcuts = m
@@ -52,18 +63,37 @@ func TestP1PopoutShortcutsTrayPeekAndNewTab(t *testing.T) {
 		t.Fatalf("expected 400 for external popout URL, got %d body=%s", recBad.Code, recBad.Body.String())
 	}
 
-	reqPlug := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8790/api/window/popout", strings.NewReader(`{"url":"http://rss.ihub.localhost:8790/","title":"RSS"}`))
+	reqPlug := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8790/api/window/popout", strings.NewReader(`{"url":"http://rss.ihub.localhost:8790/card.html?id=7","title":"RSS","width":290,"height":310,"frameless":true,"state_key":"rss:7"}`))
 	recPlug := httptest.NewRecorder()
 	h.ServeHTTP(recPlug, reqPlug)
-	if recPlug.Code != http.StatusOK || poppedURL != "http://rss.ihub.localhost:8790/" || poppedTitle != "RSS" {
-		t.Fatalf("plugin popout failed: code=%d url=%q title=%q body=%s", recPlug.Code, poppedURL, poppedTitle, recPlug.Body.String())
+	if recPlug.Code != http.StatusOK || poppedOpts.URL != "http://rss.ihub.localhost:8790/card.html?id=7" || poppedOpts.Title != "RSS" || poppedOpts.Width != 290 || !poppedOpts.Frameless || poppedOpts.StateKey != "rss:7" {
+		t.Fatalf("plugin popout failed: code=%d opts=%+v body=%s", recPlug.Code, poppedOpts, recPlug.Body.String())
 	}
 
 	reqRel := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8790/api/window/popout", strings.NewReader(`{"url":"/capsules/demo.html","title":"Demo"}`))
 	recRel := httptest.NewRecorder()
 	h.ServeHTTP(recRel, reqRel)
-	if recRel.Code != http.StatusOK || poppedURL != "http://127.0.0.1:8790/capsules/demo.html" {
-		t.Fatalf("relative capsule popout failed: code=%d url=%q", recRel.Code, poppedURL)
+	if recRel.Code != http.StatusOK || poppedOpts.URL != "http://127.0.0.1:8790/capsules/demo.html" {
+		t.Fatalf("relative capsule popout failed: code=%d opts=%+v", recRel.Code, poppedOpts)
+	}
+
+	// Self-scoped popout pin toggle on plugin origin
+	reqPin := httptest.NewRequest(http.MethodPost, "http://rss.ihub.localhost:8790/__ihub/window/pin", strings.NewReader(`{"always_on_top":false}`))
+	reqPin.Header.Set("Origin", "http://rss.ihub.localhost:8790")
+	reqPin.Header.Set("Referer", "http://rss.ihub.localhost:8790/card.html?id=7")
+	recPin := httptest.NewRecorder()
+	h.ServeHTTP(recPin, reqPin)
+	if recPin.Code != http.StatusOK || pinTarget != "http://rss.ihub.localhost:8790/card.html?id=7" || pinValue {
+		t.Fatalf("popout pin toggle failed: code=%d target=%q val=%v body=%s", recPin.Code, pinTarget, pinValue, recPin.Body.String())
+	}
+
+	reqClose := httptest.NewRequest(http.MethodPost, "http://rss.ihub.localhost:8790/__ihub/window/close", nil)
+	reqClose.Header.Set("Origin", "http://rss.ihub.localhost:8790")
+	reqClose.Header.Set("Referer", "http://rss.ihub.localhost:8790/card.html?id=7")
+	recClose := httptest.NewRecorder()
+	h.ServeHTTP(recClose, reqClose)
+	if recClose.Code != http.StatusOK || closeTarget != "http://rss.ihub.localhost:8790/card.html?id=7" {
+		t.Fatalf("popout close failed: code=%d target=%q body=%s", recClose.Code, closeTarget, recClose.Body.String())
 	}
 
 	// 2. PUT /api/settings persists shortcuts & tray_status_cell and triggers desktop reload hooks

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   buildQuickPanelUrl,
   parseQuickPanelMessage,
+  parsePopoutRequest,
+  resolvePluginPopoutUrl,
   buildStagePayload,
   QUICK_PANEL_MAX_TEXT,
 } from '../src/quickPanelBridge.ts'
@@ -54,4 +56,42 @@ test('buildStagePayload maps slots/flags without re-coercing types', () => {
   assert.deepEqual(free.slots, {})
   assert.deepEqual(free.flags, {})
   assert.equal(free.sub, '')
+})
+
+test('parsePopoutRequest & resolvePluginPopoutUrl strictly enforce plugin origin boundaries', () => {
+  const ok = parsePopoutRequest({
+    type: 'ihub:popout',
+    path: 'card.html?id=12',
+    title: 'Groceries',
+    width: 290,
+    height: 310,
+    frameless: true,
+    always_on_top: true,
+    state_key: 'sticky-notes:12',
+  })
+  assert.deepEqual(ok, {
+    path: 'card.html?id=12',
+    title: 'Groceries',
+    width: 290,
+    height: 310,
+    frameless: true,
+    alwaysOnTop: true,
+    stateKey: 'sticky-notes:12',
+  })
+  assert.equal(parsePopoutRequest({ path: 'https://evil.example/x' }), null)
+  assert.equal(parsePopoutRequest({ path: '//evil.example/x' }), null)
+  assert.equal(parsePopoutRequest({ path: '../secret' }), null)
+
+  assert.equal(
+    resolvePluginPopoutUrl('http://sticky-notes.ihub.localhost:8790/', 'card.html?id=12', 'http://127.0.0.1:8790'),
+    'http://sticky-notes.ihub.localhost:8790/card.html?id=12',
+  )
+  assert.equal(
+    resolvePluginPopoutUrl('/plugins/sticky-notes/panel/', 'card.html?id=12', 'http://192.168.1.5:8790'),
+    'http://192.168.1.5:8790/plugins/sticky-notes/panel/card.html?id=12',
+  )
+  assert.deepEqual(
+    parseQuickPanelMessage({ type: 'ihub:popout', path: 'card.html?id=5', frameless: true }),
+    { action: 'popout', popout: { path: 'card.html?id=5', frameless: true } },
+  )
 })

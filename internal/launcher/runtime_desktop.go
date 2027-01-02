@@ -31,7 +31,9 @@ type DesktopCallbacks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
-	OpenPopout           func(targetURL, title string)
+	OpenPopout           func(PopoutOptions)
+	SetPopoutPinned      func(targetURL string, alwaysOnTop bool) bool
+	ClosePopout          func(targetURL string) bool
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)
@@ -57,6 +59,8 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		tray                 *application.SystemTray
 		widgetWin            *application.WebviewWindow
 		popoutWins           = map[string]*application.WebviewWindow{}
+		popoutStateKeys      = map[string]string{}
+		popoutPinnedState    = map[string]bool{}
 		aotItem              *application.MenuItem
 		launcherWin          *application.WebviewWindow
 		idleTimer            *time.Timer
@@ -371,8 +375,9 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		showLauncherWithTarget("")
 	}
 
-	openPopoutWindow := func(targetURL, title string) {
-		targetURL = strings.TrimSpace(targetURL)
+	openPopoutWindow := func(rawOpts PopoutOptions) {
+		opts := NormalizePopoutOptions(rawOpts)
+		targetURL := opts.URL
 		if targetURL == "" {
 			return
 		}
@@ -387,35 +392,136 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			mu.Unlock()
 			return
 		}
-		winTitle := strings.TrimSpace(title)
+		winTitle := opts.Title
 		if winTitle == "" {
 			winTitle = "ihub"
 		}
+		width := opts.Width
+		height := opts.Height
+		alwaysOnTop := opts.AlwaysOnTop == nil || *opts.AlwaysOnTop
+		initPos := application.WindowCentered
+		posX, posY := 0, 0
+
+		paths := config.ResolvePathsFrom(config.ResolveRoot())
+		if opts.StateKey != "" {
+			if saved, ok := LoadPopoutGeometry(paths, opts.StateKey); ok {
+				if saved.Width >= opts.MinWidth && saved.Width <= 1600 {
+					width = saved.Width
+				}
+				if saved.Height >= opts.MinHeight && saved.Height <= 1200 {
+					height = saved.Height
+				}
+				alwaysOnTop = saved.AlwaysOnTop
+				if saved.HasPos {
+					initPos = application.WindowXY
+					posX = saved.X
+					posY = saved.Y
+				}
+			}
+		}
+
 		idx := len(popoutWins) + 1
-		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Name:        fmt.Sprintf("popout-%d-%d", time.Now().UnixNano(), idx),
-			Title:       winTitle,
-			Width:       480,
-			Height:      560,
-			MinWidth:    320,
-			MinHeight:   280,
-			AlwaysOnTop: true,
-			URL:         targetURL,
-		})
+		winOpts := application.WebviewWindowOptions{
+			Name:            fmt.Sprintf("popout-%d-%d", time.Now().UnixNano(), idx),
+			Title:           winTitle,
+			Width:           width,
+			Height:          height,
+			MinWidth:        opts.MinWidth,
+			MinHeight:       opts.MinHeight,
+			AlwaysOnTop:     alwaysOnTop,
+			Frameless:       opts.Frameless,
+			InitialPosition: initPos,
+			X:               posX,
+			Y:               posY,
+			URL:             targetURL,
+		}
+		if opts.Frameless {
+			winOpts.Mac = application.MacWindow{
+				InvisibleTitleBarHeight: 20,
+			}
+		}
+		w := app.Window.NewWithOptions(winOpts)
 		popoutWins[targetURL] = w
+		if opts.StateKey != "" {
+			popoutStateKeys[targetURL] = opts.StateKey
+		}
+		popoutPinnedState[targetURL] = alwaysOnTop
 		mu.Unlock()
 
 		w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+			x, y := w.Position()
+			curW, curH := w.Size()
 			mu.Lock()
+			stateKey := popoutStateKeys[targetURL]
+			pinned := popoutPinnedState[targetURL]
 			if popoutWins[targetURL] == w {
 				delete(popoutWins, targetURL)
+				delete(popoutStateKeys, targetURL)
+				delete(popoutPinnedState, targetURL)
 			}
 			mu.Unlock()
+			if stateKey != "" && curW >= 160 && curH >= 140 {
+				_ = SavePopoutGeometry(paths, stateKey, PopoutGeometry{
+					X:           x,
+					Y:           y,
+					Width:       curW,
+					Height:      curH,
+					AlwaysOnTop: pinned,
+					HasPos:      true,
+				})
+			}
 			go func() {
 				time.Sleep(300 * time.Millisecond)
 				runtime.GC()
 			}()
 		})
+	}
+
+	setPopoutPinned := func(targetURL string, alwaysOnTop bool) bool {
+		targetURL = strings.TrimSpace(targetURL)
+		if targetURL == "" {
+			return false
+		}
+		mu.Lock()
+		w := popoutWins[targetURL]
+		stateKey := popoutStateKeys[targetURL]
+		if w != nil {
+			popoutPinnedState[targetURL] = alwaysOnTop
+		}
+		mu.Unlock()
+		if w == nil {
+			return false
+		}
+		w.SetAlwaysOnTop(alwaysOnTop)
+		if stateKey != "" {
+			x, y := w.Position()
+			curW, curH := w.Size()
+			paths := config.ResolvePathsFrom(config.ResolveRoot())
+			_ = SavePopoutGeometry(paths, stateKey, PopoutGeometry{
+				X:           x,
+				Y:           y,
+				Width:       curW,
+				Height:      curH,
+				AlwaysOnTop: alwaysOnTop,
+				HasPos:      true,
+			})
+		}
+		return true
+	}
+
+	closePopoutWindow := func(targetURL string) bool {
+		targetURL = strings.TrimSpace(targetURL)
+		if targetURL == "" {
+			return false
+		}
+		mu.Lock()
+		w := popoutWins[targetURL]
+		mu.Unlock()
+		if w == nil {
+			return false
+		}
+		w.Close()
+		return true
 	}
 
 	reloadShortcuts := func(next map[string]string) {
@@ -492,7 +598,9 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		OpenWall:     openBrowserWall,
 		CloseWall:    closeWidget,
 		OpenWidget:   openOrFocusWidget,
-		OpenPopout:   openPopoutWindow,
+		OpenPopout:      openPopoutWindow,
+		SetPopoutPinned: setPopoutPinned,
+		ClosePopout:     closePopoutWindow,
 		OpenLauncher: showLauncher,
 		HideLauncher: hideLauncher,
 		SetLauncherPinned: func(pinned bool) {

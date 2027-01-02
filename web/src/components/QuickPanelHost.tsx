@@ -5,6 +5,7 @@ import { isNativeLauncherView } from '../desktopBridge'
 import {
   buildQuickPanelUrl,
   parseQuickPanelMessage,
+  resolvePluginPopoutUrl,
   type QuickPanelHostMessage,
   type StagePayload,
 } from '../quickPanelBridge'
@@ -194,6 +195,29 @@ export default function QuickPanelHost({
       }
       if (msg.action === 'open-full') {
         openFullPanel()
+        return
+      }
+      if (msg.action === 'popout') {
+        const target = resolvePluginPopoutUrl(view.panel || view.quickPanel, msg.popout.path, window.location.origin)
+        if (!target) return
+        void api
+          .popoutWindow(target, msg.popout.title || view.name, {
+            width: msg.popout.width,
+            height: msg.popout.height,
+            frameless: msg.popout.frameless,
+            always_on_top: msg.popout.alwaysOnTop,
+            state_key: msg.popout.stateKey,
+          })
+          .then((res) => {
+            if (res.mode === 'browser' && res.url) {
+              const w = msg.popout.width ?? 300
+              const h = msg.popout.height ?? 320
+              window.open(res.url, '_blank', `popup,width=${w},height=${h},noopener,noreferrer`)
+            } else if (isNativeLauncherView()) {
+              onClose()
+            }
+          })
+          .catch(() => {})
         return
       }
 

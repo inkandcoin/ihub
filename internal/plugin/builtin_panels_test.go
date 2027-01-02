@@ -53,6 +53,13 @@ func TestBuiltinViewsExposeHTMLPanels(t *testing.T) {
 		if err != nil || !strings.Contains(string(raw), "<script>") || !strings.Contains(string(raw), "ihub:theme") {
 			t.Fatalf("%s panel HTML missing script/theme bridge (%d bytes, err=%v)", info.ID, len(raw), err)
 		}
+		iconPath, err := mgr.ResolvePanelFile(info.ID, "app-icon.svg")
+		if err != nil {
+			t.Fatalf("ResolvePanelFile(%s, app-icon.svg): %v", info.ID, err)
+		}
+		if iconRaw, err := os.ReadFile(iconPath); err != nil || len(iconRaw) == 0 {
+			t.Fatalf("%s panel icon missing (%d bytes, err=%v)", info.ID, len(iconRaw), err)
+		}
 	}
 	for id := range wantURLs {
 		if !seen[id] {

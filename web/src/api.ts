@@ -560,10 +560,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ url, reuse: opts?.reuse ?? false, reuseWorkbench: opts?.reuseWorkbench ?? false }),
     }),
-  popoutWindow: (url: string, title?: string) =>
+  popoutWindow: (
+    url: string,
+    title?: string,
+    opts?: {
+      width?: number
+      height?: number
+      min_width?: number
+      min_height?: number
+      always_on_top?: boolean
+      frameless?: boolean
+      state_key?: string
+    },
+  ) =>
     request<{ ok: boolean; mode: 'desktop' | 'browser'; url: string }>('/api/window/popout', {
       method: 'POST',
-      body: JSON.stringify({ url, title: title ?? '' }),
+      body: JSON.stringify({ url, title: title ?? '', ...(opts ?? {}) }),
     }),
   runCommand: (payload: { command: string; sub?: string; argv: string[] }) =>
     request<{ ok: boolean; result: CommandRunResult }>(

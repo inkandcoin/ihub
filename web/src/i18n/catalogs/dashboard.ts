@@ -148,7 +148,7 @@ export const en = {
     ': × on the wall puts a cell back into the library, a click in the library puts it back, ⤢ or the bottom-right corner resizes it.',
 
   // ——— Services / bookmarks panel (CardsPanel) ———
-  'cards.panel.subtitle': '{count} entries · {path}',
+  'cards.panel.subtitle': '{count} entries',
   'cards.panel.add': 'Add',
   'cards.panel.name': 'Name',
   'cards.panel.namePlaceholder': 'Jellyfin',
@@ -356,7 +356,7 @@ export const zhCN = {
     '里： 墙上 × 移回组件库、点组件库放回来、⤢ 或拖右下角改大小。',
 
   // --- services / bookmarks panel (CardsPanel) ---
-  'cards.panel.subtitle': '{count} 条 · {path}',
+  'cards.panel.subtitle': '{count} 条',
   'cards.panel.add': '添加',
   'cards.panel.name': '名称',
   'cards.panel.namePlaceholder': 'Jellyfin',

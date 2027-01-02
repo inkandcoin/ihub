@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Services</title>
+<link rel="icon" type="image/svg+xml" href="app-icon.svg">
 <style>
 :root {
   --bg: #f6f7f9;
@@ -75,6 +76,8 @@ button:disabled { opacity: 0.55; cursor: default; }
   gap: 12px; margin-bottom: 12px;
 }
 h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.heading-wrap { display: flex; align-items: center; gap: 10px; }
+.heading-wrap .app-icon { width: 30px; height: 30px; flex: none; display: block; }
 .meta { font-size: 12px; color: var(--text-3); margin-top: 2px; word-break: break-all; }
 .top-actions { display: flex; gap: 8px; }
 .btn {
@@ -231,9 +234,12 @@ html { background: var(--bg); }
 <body>
 <div class="wrap">
   <div class="top">
-    <div>
-      <h1 id="heading">Services</h1>
-      <div class="meta" id="subtitle"></div>
+    <div class="heading-wrap">
+      <img class="app-icon" src="app-icon.svg" alt="" width="30" height="30" />
+      <div>
+        <h1 id="heading">Services</h1>
+        <div class="meta" id="subtitle"></div>
+      </div>
     </div>
     <div class="top-actions">
       <button type="button" class="btn" data-action="refresh" id="btn-refresh">Refresh</button>
@@ -332,7 +338,7 @@ html { background: var(--bg); }
   var I18N = {
     'en': {
       'title': 'Services',
-      'cards.panel.subtitle': '{count} entries · {path}',
+      'cards.panel.subtitle': '{count} entries',
       'cards.panel.add': 'Add',
       'cards.panel.name': 'Name',
       'cards.panel.namePlaceholder': 'Jellyfin',
@@ -386,7 +392,7 @@ html { background: var(--bg); }
     },
     'zh-CN': {
       'title': '服务',
-      'cards.panel.subtitle': '{count} 条 · {path}',
+      'cards.panel.subtitle': '{count} 条',
       'cards.panel.add': '添加',
       'cards.panel.name': '名称',
       'cards.panel.namePlaceholder': 'Jellyfin',
@@ -683,10 +689,9 @@ html { background: var(--bg); }
     document.getElementById('btn-add').textContent = '+ ' + t('cards.panel.add');
     document.getElementById('btn-refresh').textContent = t('common.refresh');
     document.getElementById('btn-add-map').textContent = t('cards.panel.addMapping');
-    document.getElementById('subtitle').textContent = t('cards.panel.subtitle', {
-      count: allEntries().length,
-      path: state.configPath || '…'
-    });
+    var subtitleEl = document.getElementById('subtitle');
+    subtitleEl.textContent = t('cards.panel.subtitle', { count: allEntries().length });
+    subtitleEl.title = state.configPath || '';
     document.getElementById('warnings-box').innerHTML = state.warnings.length
       ? '<ul class="warnings">' + state.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>'
       : '';

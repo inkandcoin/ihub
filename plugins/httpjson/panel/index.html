@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JSON Cards</title>
+<link rel="icon" type="image/svg+xml" href="app-icon.svg">
 <!--
   The card builder: one self-contained file (inline CSS + JS, no build step, no host imports).
   Everything comes from the plugin's own HTTP API — GET/POST /api/httpjson/config for the cards,
@@ -44,10 +45,7 @@
   .spacer { flex: 1 1 auto; }
   header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
   .brand { display: flex; align-items: center; gap: 9px; }
-  .brand .dot {
-    width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 14px;
-    background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #071018; font-weight: 700;
-  }
+  .brand .app-icon { width: 26px; height: 26px; flex: none; display: block; }
   button, select, input, textarea {
     font: inherit; color: var(--text); background: var(--panel);
     border: 1px solid var(--line); border-radius: 9px; padding: 6px 10px;
@@ -171,7 +169,7 @@
 </style>
 
 <header>
-  <div class="brand"><span class="dot">J</span><h1 id="title">JSON Cards</h1></div>
+  <div class="brand"><img class="app-icon" src="app-icon.svg" alt="" width="26" height="26" /><h1 id="title">JSON Cards</h1></div>
   <span class="muted" id="stamp"></span>
   <span class="spacer"></span>
   <button id="new" class="ghost" type="button">＋</button>

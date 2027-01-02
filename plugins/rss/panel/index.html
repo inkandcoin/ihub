@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RSS</title>
+<link rel="icon" type="image/svg+xml" href="app-icon.svg">
 <style>
   :root {
     color-scheme: light;
@@ -47,10 +48,7 @@
   .wrap { max-width: 1080px; margin: 0 auto; }
   .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
   .brand { display: flex; align-items: center; gap: 9px; margin-right: 4px; }
-  .brand-mark {
-    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
-    background: linear-gradient(135deg, #f59e0b, #f97316); color: #fff; font-weight: 700; font-size: 15px;
-  }
+  .brand-mark { width: 28px; height: 28px; flex: none; display: block; }
   h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
   .muted { color: var(--dim); font-size: 12.5px; }
   .mono { font-family: var(--mono); }
@@ -196,7 +194,7 @@ html { background: var(--bg); }
 <body>
 <div class="wrap">
   <div class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">⌁</span><h1 id="title">RSS</h1></div>
+    <div class="brand"><img class="brand-mark" src="app-icon.svg" alt="" width="28" height="28" /><h1 id="title">RSS</h1></div>
     <span class="muted" id="countLabel"></span>
     <span class="spacer"></span>
     <div class="seg" role="group" id="modeSeg">

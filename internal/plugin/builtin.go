@@ -144,6 +144,11 @@ func attachBuiltinPanel(paths config.Paths, e builtinEntry, html []byte) builtin
 	if err := config.WriteFileAtomic(filepath.Join(panelRoot, "panel", "index.html"), html, 0o644); err != nil {
 		return e
 	}
+	if icon, ok := builtinAppIcon(e.manifest.ID); ok {
+		if err := config.WriteFileAtomic(filepath.Join(panelRoot, "panel", "app-icon.svg"), icon, 0o644); err != nil {
+			return e
+		}
+	}
 	e.manifest.Panel = "panel"
 	e.dir = panelRoot
 	return e

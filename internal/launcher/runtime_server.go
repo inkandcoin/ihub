@@ -17,7 +17,9 @@ type DesktopCallbacks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
-	OpenPopout           func(targetURL, title string)
+	OpenPopout           func(PopoutOptions)
+	SetPopoutPinned      func(targetURL string, alwaysOnTop bool) bool
+	ClosePopout          func(targetURL string) bool
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)

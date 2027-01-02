@@ -14,8 +14,9 @@
 //! `/api/<plugin-id>/...` — preserving the sandbox boundary while letting cards edit their own state.
 import { useEffect, useRef } from 'react'
 
-import type { Cell } from '../api'
+import { api, type Cell } from '../api'
 import { apiUrl } from '../backendUrl'
+import { parsePopoutRequest, resolvePluginPopoutUrl } from '../quickPanelBridge'
 
 export type CellMessage = {
   type: 'ihub:cell'
@@ -101,8 +102,42 @@ export function EmbedCard({
     const onMessage = async (event: MessageEvent) => {
       const el = frame.current
       if (!el || event.source !== el.contentWindow) return
-      const msg = event.data as CellActionRequest | null
-      if (!msg || typeof msg !== 'object' || msg.type !== 'ihub:cell-action') return
+      const raw = event.data as Record<string, unknown> | null
+      if (!raw || typeof raw !== 'object') return
+
+      if (raw.type === 'ihub:popout') {
+        if (!pluginId) return
+        const pop = parsePopoutRequest(raw)
+        if (!pop) return
+        const host = window.location.hostname
+        const port = window.location.port ? `:${window.location.port}` : ''
+        const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1'
+        const panelBase = isLoopback
+          ? `${window.location.protocol}//${pluginId}.ihub.localhost${port}/`
+          : `${window.location.origin}/plugins/${encodeURIComponent(pluginId)}/panel/`
+        const target = resolvePluginPopoutUrl(panelBase, pop.path, window.location.origin)
+        if (!target) return
+        void api
+          .popoutWindow(target, pop.title || cell.title, {
+            width: pop.width,
+            height: pop.height,
+            frameless: pop.frameless,
+            always_on_top: pop.alwaysOnTop,
+            state_key: pop.stateKey,
+          })
+          .then((res) => {
+            if (res.mode === 'browser' && res.url) {
+              const w = pop.width ?? 300
+              const h = pop.height ?? 320
+              window.open(res.url, '_blank', `popup,width=${w},height=${h},noopener,noreferrer`)
+            }
+          })
+          .catch(() => {})
+        return
+      }
+
+      const msg = raw as unknown as CellActionRequest
+      if (msg.type !== 'ihub:cell-action') return
 
       const reply = (ok: boolean, data?: unknown, error?: string) => {
         el.contentWindow?.postMessage(

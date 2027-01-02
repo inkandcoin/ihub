@@ -33,7 +33,9 @@ type WindowHooks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
-	OpenPopout           func(targetURL, title string)
+	OpenPopout           func(launcher.PopoutOptions)
+	SetPopoutPinned      func(targetURL string, alwaysOnTop bool) bool
+	ClosePopout          func(targetURL string) bool
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)
@@ -599,10 +601,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	api.HandleFunc("POST /api/window/popout", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			URL   string `json:"url"`
-			Title string `json:"title"`
-		}
+		var body launcher.PopoutOptions
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -612,8 +611,10 @@ func NewHandler(deps Dependencies) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		body.URL = target
+		opts := launcher.NormalizePopoutOptions(body)
 		if deps.WindowHooks.OpenPopout != nil {
-			deps.WindowHooks.OpenPopout(target, strings.TrimSpace(body.Title))
+			deps.WindowHooks.OpenPopout(opts)
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": "desktop", "url": target})
 			return
 		}
@@ -851,6 +852,106 @@ func NewHandler(deps Dependencies) http.Handler {
 				"skin":  skin,
 				"css":   hostInkTokensCSS(theme, skin),
 			})
+			return
+		}
+		// Allow an active pop-out floating window on <id>.ihub.localhost (or local host) to toggle
+		// its own AlwaysOnTop state. Strictly same-origin and scoped to the caller's own Referer URL.
+		if r.URL.Path == "/__ihub/window/pin" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || !strings.EqualFold(u.Host, r.Host) {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin pin toggle forbidden"})
+					return
+				}
+			}
+			if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site pin toggle forbidden"})
+				return
+			}
+			var body struct {
+				AlwaysOnTop bool `json:"always_on_top"`
+			}
+			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			ref := strings.TrimSpace(r.Header.Get("Referer"))
+			pinned := false
+			if ref != "" && deps.WindowHooks.SetPopoutPinned != nil {
+				pinned = deps.WindowHooks.SetPopoutPinned(ref, body.AlwaysOnTop)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "applied": pinned, "always_on_top": body.AlwaysOnTop})
+			return
+		}
+		if r.URL.Path == "/__ihub/window/close" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || !strings.EqualFold(u.Host, r.Host) {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin close forbidden"})
+					return
+				}
+			}
+			if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site close forbidden"})
+				return
+			}
+			ref := strings.TrimSpace(r.Header.Get("Referer"))
+			closed := false
+			if ref != "" && deps.WindowHooks.ClosePopout != nil {
+				closed = deps.WindowHooks.ClosePopout(ref)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "closed": closed})
+			return
+		}
+		if r.URL.Path == "/__ihub/window/open-full" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" {
+				u, err := url.Parse(origin)
+				if err != nil || !strings.EqualFold(u.Host, r.Host) {
+					writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-origin open-full forbidden"})
+					return
+				}
+			}
+			if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "cross-site open-full forbidden"})
+				return
+			}
+			pluginID, ok := extractPluginSubdomain(r.Host)
+			if !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "open-full is only available from plugin origins"})
+				return
+			}
+			var body struct {
+				Query string `json:"query"`
+			}
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+			port := strconv.Itoa(config.DefaultPort)
+			if idx := strings.LastIndex(r.Host, ":"); idx > 0 {
+				port = r.Host[idx+1:]
+			}
+			target := "http://127.0.0.1:" + port + "/?tool=" + url.QueryEscape(pluginID)
+			if q := strings.TrimSpace(body.Query); q != "" && len(q) <= 128 && !strings.ContainsAny(q, " \r\n\t#") {
+				target += "&" + strings.TrimPrefix(q, "?")
+			}
+			reused := launcher.OpenOrFocusURL(target, true)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "url": target, "reused": reused})
 			return
 		}
 		if pluginID, ok := extractPluginSubdomain(r.Host); ok {

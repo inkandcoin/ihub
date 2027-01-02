@@ -262,488 +262,598 @@ export default function ClipboardPanel({ compact = false, onBack, onPasted }: Cl
 
   const kindLabel = (k: ClipboardKind) => t(`clipboard.filter.${k}`)
 
+  const pillBtn =
+    'h-7 px-2 rounded-md text-[11px] flex items-center gap-1 border cursor-pointer transition-colors'
+  const subtleBtnStyle = {
+    borderColor: 'var(--ink-line)',
+    background: 'var(--ink-2)',
+    color: 'var(--ink-text-2)',
+  } as const
+
   return (
     <div
       className="h-full w-full flex flex-col overflow-hidden"
-      style={{ background: 'var(--ink-0)', color: 'var(--ink-text)' }}
+      style={{ background: compact ? 'var(--ink-0)' : 'var(--ink-1)', color: 'var(--ink-text)' }}
     >
-      {/* Header + Search */}
-      <header
-        className={`border-b shrink-0 ${compact ? 'px-3 py-2.5' : 'px-5 py-3.5'}`}
-        style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+      <div
+        className={
+          compact
+            ? 'h-full w-full flex flex-col overflow-hidden'
+            : 'h-full w-full max-w-[980px] mx-auto p-3 sm:p-4 flex flex-col overflow-hidden'
+        }
       >
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              className="px-2 py-1 rounded text-xs flex items-center gap-1 cursor-pointer border"
-              style={{
-                borderColor: 'var(--ink-line)',
-                background: 'var(--ink-2)',
-                color: 'var(--ink-text-2)',
-              }}
-            >
-              <Icon name="chevronLeft" size={13} />
-              <span>{t('clipboard.action.back')}</span>
-            </button>
-          )}
-
-          <div className="flex items-center gap-2 font-semibold text-sm mr-1">
-            <Icon name="clipboard" size={16} />
-            <span>{t('clipboard.title')}</span>
-            {status && (
-              <span
-                className="text-[11px] font-normal px-1.5 py-0.5 rounded-full"
-                style={{ background: 'var(--ink-2)', color: 'var(--ink-text-3)' }}
-              >
-                {status.total_items}
-              </span>
-            )}
-          </div>
-
-          <div
-            className="flex-1 min-w-[180px] flex items-center gap-2 px-2.5 py-1.5 rounded-md border"
-            style={{ background: 'var(--ink-0)', borderColor: 'var(--ink-line)' }}
-          >
-            <Icon name="search" size={14} style={{ color: 'var(--ink-text-3)' }} />
-            <input
-              ref={searchRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('clipboard.searchPlaceholder')}
-              className="w-full bg-transparent outline-none text-xs"
-              style={{ color: 'var(--ink-text)' }}
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="cursor-pointer opacity-70 hover:opacity-100"
-              >
-                <Icon name="close" size={12} />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {status?.supported && (
-              <button
-                type="button"
-                onClick={status.ax_trusted ? undefined : () => void handleRequestAX()}
-                className="px-2 py-1 rounded text-[11px] flex items-center gap-1 border cursor-pointer"
-                style={{
-                  borderColor: status.ax_trusted ? 'var(--ink-line)' : 'var(--ink-warn, #d97706)',
-                  background: status.ax_trusted ? 'var(--ink-2)' : 'transparent',
-                  color: status.ax_trusted ? 'var(--ink-text-2)' : 'var(--ink-warn, #d97706)',
-                }}
-              >
-                <Icon name="shield" size={12} />
-                <span>
-                  {status.ax_trusted
-                    ? t('clipboard.status.axReady')
-                    : t('clipboard.status.axPrompt')}
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setAdding((v) => !v)}
-              className="px-2.5 py-1 rounded text-xs flex items-center gap-1 border cursor-pointer"
-              style={{
-                borderColor: 'var(--ink-line)',
-                background: 'var(--ink-2)',
-                color: 'var(--ink-text-2)',
-              }}
-            >
-              <Icon name="plus" size={13} />
-              <span>{t('clipboard.action.add')}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleClearUnpinned()}
-              className="px-2.5 py-1 rounded text-xs flex items-center gap-1 border cursor-pointer"
-              style={{
-                borderColor: 'var(--ink-line)',
-                background: 'transparent',
-                color: 'var(--ink-text-3)',
-              }}
-            >
-              <Icon name="broom" size={13} />
-              {!compact && <span>{t('clipboard.action.clear')}</span>}
-            </button>
-          </div>
-        </div>
-
-        {/* Category filter chips */}
-        <div className="flex items-center justify-between gap-2 mt-2.5 flex-wrap">
-          <div className="flex items-center gap-1 flex-wrap">
-            {filters.map((f) => {
-              const active = filter === f.id
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFilter(f.id)}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
-                  style={{
-                    background: active ? 'var(--ink-accent-quiet)' : 'transparent',
-                    color: active ? 'var(--ink-accent-text)' : 'var(--ink-text-3)',
-                    border: `1px solid ${active ? 'var(--ink-accent)' : 'transparent'}`,
-                  }}
-                >
-                  {f.label}
-                </button>
-              )
-            })}
-          </div>
-          <span className="text-[11px]" style={{ color: 'var(--ink-text-3)' }}>
-            {status?.watching ? t('clipboard.status.watching') : t('clipboard.status.manual')}
-          </span>
-        </div>
-
-        {/* Optional quick-add snippet drawer */}
-        {adding && (
-          <div
-            className="mt-3 p-2.5 rounded-lg border flex flex-col gap-2"
-            style={{ background: 'var(--ink-0)', borderColor: 'var(--ink-line)' }}
-          >
-            <textarea
-              rows={3}
-              value={draftText}
-              onChange={(e) => setDraftText(e.target.value)}
-              placeholder={t('clipboard.addPlaceholder')}
-              className="w-full bg-transparent outline-none text-xs resize-y font-mono"
-              style={{ color: 'var(--ink-text)' }}
-              autoFocus
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setAdding(false)}
-                className="px-2.5 py-1 rounded text-xs cursor-pointer"
-                style={{ color: 'var(--ink-text-3)' }}
-              >
-                {t('clipboard.addCancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleAddSubmit()}
-                className="px-3 py-1 rounded text-xs font-medium cursor-pointer"
-                style={{
-                  background: 'var(--ink-accent)',
-                  color: '#fff',
-                }}
-              >
-                {t('clipboard.addSubmit')}
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
-
-      {/* Split-Pane Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left: History List */}
-        <section
-          className="w-[42%] min-w-[240px] max-w-[440px] border-r overflow-y-auto p-2 space-y-1"
-          style={{ borderColor: 'var(--ink-line)', background: 'var(--ink-0)' }}
+        <div
+          className={
+            compact
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+              : 'flex-1 min-h-0 flex flex-col overflow-hidden rounded-xl border shadow-sm'
+          }
+          style={
+            compact
+              ? undefined
+              : { background: 'var(--ink-0)', borderColor: 'var(--ink-line)' }
+          }
         >
-          {loading ? (
-            <div className="p-6 text-xs text-center" style={{ color: 'var(--ink-text-3)' }}>
-              …
-            </div>
-          ) : items.length === 0 ? (
-            <div className="p-6 text-center space-y-1.5">
-              <div className="text-xs font-medium" style={{ color: 'var(--ink-text-2)' }}>
-                {query || filter !== 'all'
-                  ? t('clipboard.empty.filtered')
-                  : t('clipboard.empty.title')}
-              </div>
-              {!query && filter === 'all' && (
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-text-3)' }}>
-                  {t('clipboard.empty.hint')}
-                </p>
-              )}
-            </div>
-          ) : (
-            items.map((item) => {
-              const isSelected = selected?.id === item.id
-              return (
+          {/* Header + Search */}
+          <header
+            className={`shrink-0 border-b ${compact ? 'px-2.5 py-2' : 'px-3 py-2.5'}`}
+            style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              {onBack && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setSelectedId(item.id)}
-                  onDoubleClick={() => void handlePaste(item, Boolean(status?.supported))}
-                  className="w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer border"
+                  onClick={onBack}
+                  className={pillBtn}
+                  style={subtleBtnStyle}
+                >
+                  <Icon name="chevronLeft" size={13} />
+                  <span>{t('clipboard.action.back')}</span>
+                </button>
+              )}
+
+              <div className="flex items-center gap-1.5 shrink-0 mr-0.5">
+                <img
+                  src="/plugins/clipboard/icon"
+                  alt=""
+                  width={18}
+                  height={18}
+                  className="rounded shrink-0"
+                  style={{ display: 'block', width: 18, height: 18 }}
+                />
+                <span className="font-semibold text-[13px] leading-none">{t('clipboard.title')}</span>
+                {status && (
+                  <span
+                    className="text-[10px] leading-none px-1.5 py-0.5 rounded-full tabular-nums"
+                    style={{ background: 'var(--ink-2)', color: 'var(--ink-text-3)' }}
+                  >
+                    {status.total_items}
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="flex-1 min-w-[150px] max-w-[360px] h-7 flex items-center gap-1.5 px-2 rounded-md border"
+                style={{ background: 'var(--ink-0)', borderColor: 'var(--ink-line)' }}
+              >
+                <Icon name="search" size={13} style={{ color: 'var(--ink-text-3)' }} />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={t('clipboard.searchPlaceholder')}
+                  className="w-full min-w-0 bg-transparent outline-none text-[11.5px]"
+                  style={{ color: 'var(--ink-text)' }}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    className="cursor-pointer opacity-70 hover:opacity-100 shrink-0"
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 ml-auto">
+                {status?.supported && (
+                  <button
+                    type="button"
+                    onClick={status.ax_trusted ? undefined : () => void handleRequestAX()}
+                    title={
+                      status.ax_trusted
+                        ? t('clipboard.status.axReady')
+                        : t('clipboard.status.axPrompt')
+                    }
+                    className={`${pillBtn} cursor-pointer`}
+                    style={{
+                      borderColor: status.ax_trusted
+                        ? 'var(--ink-line)'
+                        : 'var(--ink-warn, #d97706)',
+                      background: status.ax_trusted ? 'var(--ink-2)' : 'transparent',
+                      color: status.ax_trusted ? 'var(--ink-text-2)' : 'var(--ink-warn, #d97706)',
+                    }}
+                  >
+                    <Icon name="shield" size={12} />
+                    <span className="hidden sm:inline">
+                      {status.ax_trusted
+                        ? t('clipboard.status.axReady')
+                        : t('clipboard.status.axPrompt')}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setAdding((v) => !v)}
+                  className={pillBtn}
                   style={{
-                    background: isSelected ? 'var(--ink-accent-quiet)' : 'transparent',
-                    borderColor: isSelected ? 'var(--ink-accent)' : 'transparent',
+                    borderColor: adding ? 'var(--ink-accent)' : 'var(--ink-line)',
+                    background: adding ? 'var(--ink-accent-quiet)' : 'var(--ink-2)',
+                    color: adding ? 'var(--ink-accent-text)' : 'var(--ink-text-2)',
                   }}
                 >
-                  <div className="flex items-start gap-2">
-                    {item.kind === 'color' ? (
-                      <span
-                        className="w-4 h-4 rounded-sm border shrink-0 mt-0.5"
-                        style={{
-                          background: item.content.trim(),
-                          borderColor: 'var(--ink-line)',
-                        }}
-                      />
-                    ) : item.kind === 'image' && item.image_url ? (
-                      <img
-                        src={apiUrl(item.image_url)}
-                        alt=""
-                        className="w-8 h-8 rounded object-cover border shrink-0"
-                        style={{ borderColor: 'var(--ink-line)' }}
-                      />
-                    ) : null}
+                  <Icon name="plus" size={13} />
+                  <span>{t('clipboard.action.add')}</span>
+                </button>
 
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="text-xs leading-snug line-clamp-2 break-all"
-                        style={{
-                          color: isSelected ? 'var(--ink-text)' : 'var(--ink-text-2)',
-                          fontFamily: item.kind === 'code' || item.kind === 'color' ? 'monospace' : undefined,
-                        }}
-                      >
-                        {item.preview}
-                      </div>
-                      <div
-                        className="mt-1 flex items-center gap-1.5 text-[10px]"
+                <button
+                  type="button"
+                  onClick={() => void handleClearUnpinned()}
+                  title={t('clipboard.action.clear')}
+                  className={pillBtn}
+                  style={{
+                    borderColor: 'var(--ink-line)',
+                    background: 'transparent',
+                    color: 'var(--ink-text-3)',
+                  }}
+                >
+                  <Icon name="broom" size={13} />
+                  {!compact && <span className="hidden md:inline">{t('clipboard.action.clear')}</span>}
+                </button>
+
+                <span
+                  className="hidden lg:inline-flex items-center gap-1 text-[10.5px] ml-1"
+                  style={{ color: 'var(--ink-text-3)' }}
+                  title={status?.watching ? t('clipboard.status.watching') : t('clipboard.status.manual')}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{
+                      background: status?.watching ? 'var(--ink-accent)' : 'var(--ink-text-3)',
+                    }}
+                  />
+                  {status?.watching ? t('clipboard.status.watching') : t('clipboard.status.manual')}
+                </span>
+              </div>
+            </div>
+
+            {/* Optional quick-add snippet drawer */}
+            {adding && (
+              <div
+                className="mt-2 p-2 rounded-lg border flex flex-col gap-1.5"
+                style={{ background: 'var(--ink-0)', borderColor: 'var(--ink-line)' }}
+              >
+                <textarea
+                  rows={2}
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  placeholder={t('clipboard.addPlaceholder')}
+                  className="w-full bg-transparent outline-none text-[11.5px] leading-relaxed resize-y font-mono"
+                  style={{ color: 'var(--ink-text)' }}
+                  autoFocus
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAdding(false)}
+                    className="h-6 px-2 rounded text-[11px] cursor-pointer"
+                    style={{ color: 'var(--ink-text-3)' }}
+                  >
+                    {t('clipboard.addCancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddSubmit()}
+                    className="h-6 px-2.5 rounded text-[11px] font-medium cursor-pointer"
+                    style={{
+                      background: 'var(--ink-accent-strong)',
+                      color: 'var(--ink-accent-on)',
+                    }}
+                  >
+                    {t('clipboard.addSubmit')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </header>
+
+          {/* Split-Pane Body */}
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Left: History List */}
+            <section
+              className="shrink-0 flex flex-col min-h-0 border-r"
+              style={{
+                width: compact ? '44%' : 'clamp(260px, 34%, 360px)',
+                minWidth: compact ? 190 : 240,
+                borderColor: 'var(--ink-line)',
+                background: 'var(--ink-0)',
+              }}
+            >
+              <div
+                className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b overflow-x-auto"
+                style={{ borderColor: 'var(--ink-line)' }}
+              >
+                {filters.map((f) => {
+                  const active = filter === f.id
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFilter(f.id)}
+                      className="shrink-0 px-1.5 py-[3px] rounded-md text-[10.5px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        background: active ? 'var(--ink-accent-quiet)' : 'transparent',
+                        color: active ? 'var(--ink-accent-text)' : 'var(--ink-text-3)',
+                        border: `1px solid ${active ? 'var(--ink-accent)' : 'transparent'}`,
+                      }}
+                    >
+                      {f.label}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1">
+                {loading ? (
+                  <div className="p-5 text-[11px] text-center" style={{ color: 'var(--ink-text-3)' }}>
+                    …
+                  </div>
+                ) : items.length === 0 ? (
+                  <div className="p-5 text-center space-y-1">
+                    <div className="text-[11.5px] font-medium" style={{ color: 'var(--ink-text-2)' }}>
+                      {query || filter !== 'all'
+                        ? t('clipboard.empty.filtered')
+                        : t('clipboard.empty.title')}
+                    </div>
+                    {!query && filter === 'all' && (
+                      <p
+                        className="text-[10.5px] leading-relaxed"
                         style={{ color: 'var(--ink-text-3)' }}
                       >
-                        {item.pinned && (
-                          <Icon name="pin" size={10} style={{ color: 'var(--ink-accent-text)' }} />
-                        )}
-                        <span
-                          className="px-1.5 py-0.2 rounded"
-                          style={{ background: 'var(--ink-2)' }}
+                        {t('clipboard.empty.hint')}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  items.map((item) => {
+                    const isSelected = selected?.id === item.id
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedId(item.id)}
+                        onDoubleClick={() => void handlePaste(item, Boolean(status?.supported))}
+                        className="w-full text-left px-2 py-1.5 rounded-md transition-colors cursor-pointer border"
+                        style={{
+                          background: isSelected ? 'var(--ink-accent-quiet)' : 'transparent',
+                          borderColor: isSelected ? 'var(--ink-accent)' : 'transparent',
+                        }}
+                      >
+                        <div className="flex items-center gap-2">
+                          {item.kind === 'color' ? (
+                            <span
+                              className="w-5 h-5 rounded border shrink-0"
+                              style={{
+                                background: item.content.trim(),
+                                borderColor: 'var(--ink-line)',
+                              }}
+                            />
+                          ) : item.kind === 'image' && item.image_url ? (
+                            <img
+                              src={apiUrl(item.image_url)}
+                              alt=""
+                              className="w-6 h-6 rounded object-cover border shrink-0"
+                              style={{ borderColor: 'var(--ink-line)' }}
+                            />
+                          ) : null}
+
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="text-[11.5px] leading-[1.35] line-clamp-1 break-all"
+                              style={{
+                                color: isSelected ? 'var(--ink-text)' : 'var(--ink-text-2)',
+                                fontFamily:
+                                  item.kind === 'code' || item.kind === 'color'
+                                    ? 'monospace'
+                                    : undefined,
+                              }}
+                            >
+                              {item.preview}
+                            </div>
+                            <div
+                              className="mt-[3px] flex items-center gap-1.5 text-[9.5px] leading-none"
+                              style={{ color: 'var(--ink-text-3)' }}
+                            >
+                              {item.pinned && (
+                                <Icon
+                                  name="pin"
+                                  size={9}
+                                  style={{ color: 'var(--ink-accent-text)' }}
+                                />
+                              )}
+                              <span
+                                className="px-1 py-[1px] rounded"
+                                style={{ background: 'var(--ink-2)' }}
+                              >
+                                {kindLabel(item.kind)}
+                              </span>
+                              {item.source_app && (
+                                <span className="truncate max-w-[80px]">{item.source_app}</span>
+                              )}
+                              {item.copy_count > 1 && <span>×{item.copy_count}</span>}
+                              <span className="ml-auto shrink-0">
+                                {formatRelativeTime(item.updated_at, zh)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Right: Rich Preview Pane */}
+            <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
+              {selected ? (
+                <>
+                  <div
+                    className="shrink-0 px-3 py-1.5 border-b flex items-center gap-2 text-[10.5px]"
+                    style={{ borderColor: 'var(--ink-line)', color: 'var(--ink-text-3)' }}
+                  >
+                    <span
+                      className="px-1.5 py-0.5 rounded font-medium"
+                      style={{
+                        background: 'var(--ink-2)',
+                        color: 'var(--ink-text-2)',
+                      }}
+                    >
+                      {kindLabel(selected.kind)}
+                    </span>
+                    <span className="truncate">{selected.source_app || '—'}</span>
+                    {selected.pinned && (
+                      <Icon name="pin" size={11} style={{ color: 'var(--ink-accent-text)' }} />
+                    )}
+                    <span className="ml-auto shrink-0">
+                      {formatRelativeTime(selected.updated_at, zh)}
+                    </span>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                    {selected.kind === 'image' && selected.image_url ? (
+                      <div className="space-y-2">
+                        <div
+                          className="rounded-lg border p-2 flex items-center justify-center overflow-hidden"
+                          style={{
+                            borderColor: 'var(--ink-line)',
+                            background:
+                              'repeating-conic-gradient(rgba(128,128,128,0.12) 0% 25%, transparent 0% 50%) 50% / 16px 16px',
+                          }}
                         >
-                          {kindLabel(item.kind)}
-                        </span>
-                        {item.source_app && <span className="truncate">{item.source_app}</span>}
-                        {item.copy_count > 1 && <span>×{item.copy_count}</span>}
-                        <span className="ml-auto shrink-0">
-                          {formatRelativeTime(item.updated_at, zh)}
+                          <img
+                            src={apiUrl(selected.image_url)}
+                            alt={selected.preview}
+                            className="max-h-[min(300px,42vh)] max-w-full object-contain rounded"
+                          />
+                        </div>
+                        <div className="text-[10.5px]" style={{ color: 'var(--ink-text-3)' }}>
+                          {selected.image_w && selected.image_h
+                            ? `${selected.image_w} × ${selected.image_h} px · ${formatBytes(selected.byte_size)}`
+                            : formatBytes(selected.byte_size)}
+                        </div>
+                      </div>
+                    ) : selected.kind === 'color' ? (
+                      <div
+                        className="h-24 rounded-lg border shadow-inner flex items-end p-2"
+                        style={{
+                          background: selected.content.trim(),
+                          borderColor: 'var(--ink-line)',
+                        }}
+                      >
+                        <span
+                          className="px-2 py-0.5 rounded text-[11px] font-mono"
+                          style={{ background: 'rgba(0,0,0,0.55)', color: '#fff' }}
+                        >
+                          {selected.content.trim()}
                         </span>
                       </div>
-                    </div>
-                  </div>
-                </button>
-              )
-            })
-          )}
-        </section>
-
-        {/* Right: Rich Preview Pane */}
-        <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          {selected ? (
-            <>
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                {selected.kind === 'image' && selected.image_url ? (
-                  <div className="space-y-3">
-                    <div
-                      className="rounded-lg border p-3 flex items-center justify-center overflow-hidden"
-                      style={{
-                        borderColor: 'var(--ink-line)',
-                        background:
-                          'repeating-conic-gradient(rgba(128,128,128,0.12) 0% 25%, transparent 0% 50%) 50% / 16px 16px',
-                      }}
-                    >
-                      <img
-                        src={apiUrl(selected.image_url)}
-                        alt={selected.preview}
-                        className="max-h-[340px] max-w-full object-contain rounded"
-                      />
-                    </div>
-                    <div className="text-xs" style={{ color: 'var(--ink-text-2)' }}>
-                      {selected.image_w && selected.image_h
-                        ? `${selected.image_w} × ${selected.image_h} px · ${formatBytes(selected.byte_size)}`
-                        : formatBytes(selected.byte_size)}
-                    </div>
-                  </div>
-                ) : selected.kind === 'color' ? (
-                  <div className="space-y-3">
-                    <div
-                      className="h-36 rounded-xl border shadow-inner flex items-end p-3"
-                      style={{
-                        background: selected.content.trim(),
-                        borderColor: 'var(--ink-line)',
-                      }}
-                    >
-                      <span
-                        className="px-2.5 py-1 rounded text-xs font-mono"
-                        style={{ background: 'rgba(0,0,0,0.55)', color: '#fff' }}
+                    ) : selected.kind === 'url' ? (
+                      <div className="space-y-2">
+                        <div
+                          className="p-2.5 rounded-lg border break-all font-mono text-[11.5px] leading-relaxed"
+                          style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+                        >
+                          {selected.content}
+                        </div>
+                        <a
+                          href={selected.content.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-medium border"
+                          style={{
+                            borderColor: 'var(--ink-line)',
+                            background: 'var(--ink-2)',
+                            color: 'var(--ink-accent-text)',
+                          }}
+                        >
+                          <Icon name="external" size={12} />
+                          <span>{t('clipboard.action.openUrl')}</span>
+                        </a>
+                      </div>
+                    ) : selected.kind === 'code' ? (
+                      <div className="space-y-1.5">
+                        {formattedJson && (
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setPrettyJson((v) => !v)}
+                              className="h-6 px-2 rounded text-[10.5px] border cursor-pointer"
+                              style={{
+                                borderColor: 'var(--ink-line)',
+                                background: 'var(--ink-2)',
+                                color: 'var(--ink-text-2)',
+                              }}
+                            >
+                              {prettyJson
+                                ? t('clipboard.action.rawJson')
+                                : t('clipboard.action.formatJson')}
+                            </button>
+                          </div>
+                        )}
+                        <pre
+                          className="p-2.5 rounded-lg border text-[11.5px] leading-relaxed overflow-x-auto whitespace-pre-wrap break-words font-mono"
+                          style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+                        >
+                          {prettyJson && formattedJson ? formattedJson : selected.content}
+                        </pre>
+                      </div>
+                    ) : (
+                      <div
+                        className="p-2.5 rounded-lg border text-[11.5px] leading-relaxed whitespace-pre-wrap break-words"
+                        style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
                       >
-                        {selected.content.trim()}
-                      </span>
-                    </div>
-                  </div>
-                ) : selected.kind === 'url' ? (
-                  <div className="space-y-3">
+                        {selected.content}
+                      </div>
+                    )}
+
+                    {/* Metadata row */}
                     <div
-                      className="p-3.5 rounded-lg border break-all font-mono text-xs leading-relaxed"
-                      style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1.5 border-t text-[10.5px]"
+                      style={{ borderColor: 'var(--ink-line)', color: 'var(--ink-text-3)' }}
                     >
-                      {selected.content}
+                      <span>
+                        {t('clipboard.meta.source')}:{' '}
+                        <span style={{ color: 'var(--ink-text-2)' }}>
+                          {selected.source_app || '—'}
+                        </span>
+                      </span>
+                      <span>
+                        {t('clipboard.meta.updated')}:{' '}
+                        <span style={{ color: 'var(--ink-text-2)' }}>
+                          {new Date(selected.updated_at * 1000).toLocaleString()}
+                        </span>
+                      </span>
+                      {selected.kind !== 'image' && (
+                        <span>
+                          {t('clipboard.meta.chars', { count: selected.content.length })} ·{' '}
+                          {t('clipboard.meta.lines', { count: selected.content.split('\n').length })} ·{' '}
+                          {formatBytes(selected.byte_size)}
+                        </span>
+                      )}
+                      <span>{t('clipboard.meta.copies', { count: selected.copy_count })}</span>
                     </div>
-                    <a
-                      href={selected.content.trim()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border"
-                      style={{
-                        borderColor: 'var(--ink-line)',
-                        background: 'var(--ink-2)',
-                        color: 'var(--ink-accent-text)',
-                      }}
-                    >
-                      <Icon name="external" size={13} />
-                      <span>{t('clipboard.action.openUrl')}</span>
-                    </a>
                   </div>
-                ) : selected.kind === 'code' ? (
-                  <div className="space-y-2">
-                    {formattedJson && (
-                      <div className="flex justify-end">
+
+                  {/* Action Bar */}
+                  <footer
+                    className="px-3 py-2 border-t flex items-center justify-between gap-2 shrink-0"
+                    style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handlePaste(selected, Boolean(status?.supported))}
+                        className="h-7 px-2.5 rounded-md text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
+                        style={{
+                          background: 'var(--ink-accent-strong)',
+                          color: 'var(--ink-accent-on)',
+                        }}
+                      >
+                        <Icon name="copy" size={12} />
+                        <span>
+                          {status?.supported
+                            ? t('clipboard.action.paste')
+                            : t('clipboard.action.copy')}
+                        </span>
+                      </button>
+
+                      {status?.supported && (
                         <button
                           type="button"
-                          onClick={() => setPrettyJson((v) => !v)}
-                          className="px-2 py-1 rounded text-[11px] border cursor-pointer"
+                          onClick={() => void handlePaste(selected, false)}
+                          className="h-7 px-2 rounded-md text-[11px] border cursor-pointer"
                           style={{
                             borderColor: 'var(--ink-line)',
                             background: 'var(--ink-2)',
                             color: 'var(--ink-text-2)',
                           }}
                         >
-                          {prettyJson
-                            ? t('clipboard.action.rawJson')
-                            : t('clipboard.action.formatJson')}
+                          {t('clipboard.action.copy')}
                         </button>
-                      </div>
-                    )}
-                    <pre
-                      className="p-3.5 rounded-lg border text-xs leading-relaxed overflow-x-auto whitespace-pre-wrap break-words font-mono"
-                      style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
-                    >
-                      {prettyJson && formattedJson ? formattedJson : selected.content}
-                    </pre>
-                  </div>
-                ) : (
-                  <div
-                    className="p-3.5 rounded-lg border text-xs leading-relaxed whitespace-pre-wrap break-words"
-                    style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
-                  >
-                    {selected.content}
-                  </div>
-                )}
+                      )}
 
-                {/* Metadata table */}
-                <div
-                  className="grid grid-cols-2 gap-2 pt-2 border-t text-[11px]"
-                  style={{ borderColor: 'var(--ink-line)', color: 'var(--ink-text-3)' }}
-                >
-                  <div>
-                    <span className="opacity-70">{t('clipboard.meta.source')}: </span>
-                    <span style={{ color: 'var(--ink-text-2)' }}>{selected.source_app || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="opacity-70">{t('clipboard.meta.updated')}: </span>
-                    <span style={{ color: 'var(--ink-text-2)' }}>
-                      {new Date(selected.updated_at * 1000).toLocaleString()}
-                    </span>
-                  </div>
-                  {selected.kind !== 'image' && (
-                    <div>
-                      {t('clipboard.meta.chars', { count: selected.content.length })} ·{' '}
-                      {t('clipboard.meta.lines', { count: selected.content.split('\n').length })} ·{' '}
-                      {formatBytes(selected.byte_size)}
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePin(selected)}
+                        className="h-7 px-2 rounded-md text-[11px] border flex items-center gap-1 cursor-pointer"
+                        style={{
+                          borderColor: 'var(--ink-line)',
+                          background: selected.pinned
+                            ? 'var(--ink-accent-quiet)'
+                            : 'transparent',
+                          color: selected.pinned
+                            ? 'var(--ink-accent-text)'
+                            : 'var(--ink-text-2)',
+                        }}
+                      >
+                        <Icon name={selected.pinned ? 'pinOff' : 'pin'} size={12} />
+                        <span>
+                          {selected.pinned
+                            ? t('clipboard.action.unpin')
+                            : t('clipboard.action.pin')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(selected)}
+                        className="h-7 px-2 rounded-md text-[11px] border flex items-center gap-1 cursor-pointer"
+                        style={{
+                          borderColor: 'var(--ink-line)',
+                          color: 'var(--ink-text-3)',
+                        }}
+                      >
+                        <Icon name="trash" size={12} />
+                        <span className="hidden sm:inline">{t('clipboard.action.delete')}</span>
+                      </button>
                     </div>
-                  )}
-                  <div>{t('clipboard.meta.copies', { count: selected.copy_count })}</div>
-                </div>
-              </div>
 
-              {/* Action Bar */}
-              <footer
-                className="px-4 py-2.5 border-t flex items-center justify-between gap-2 shrink-0 flex-wrap"
-                style={{ background: 'var(--ink-1)', borderColor: 'var(--ink-line)' }}
-              >
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handlePaste(selected, Boolean(status?.supported))}
-                    className="px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                    style={{ background: 'var(--ink-accent)', color: '#fff' }}
-                  >
-                    <Icon name="copy" size={13} />
-                    <span>
-                      {status?.supported
-                        ? t('clipboard.action.paste')
-                        : t('clipboard.action.copy')}
-                    </span>
-                  </button>
-
-                  {status?.supported && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePaste(selected, false)}
-                      className="px-2.5 py-1.5 rounded-md text-xs border cursor-pointer"
+                    <span
+                      className="hidden md:block text-[10.5px] truncate"
                       style={{
-                        borderColor: 'var(--ink-line)',
-                        background: 'var(--ink-2)',
-                        color: 'var(--ink-text-2)',
+                        color: toast ? 'var(--ink-accent-text)' : 'var(--ink-text-3)',
                       }}
+                      title={t('clipboard.shortcuts')}
                     >
-                      {t('clipboard.action.copy')}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => void handleTogglePin(selected)}
-                    className="px-2.5 py-1.5 rounded-md text-xs border flex items-center gap-1 cursor-pointer"
-                    style={{
-                      borderColor: 'var(--ink-line)',
-                      background: selected.pinned ? 'var(--ink-accent-quiet)' : 'transparent',
-                      color: selected.pinned ? 'var(--ink-accent-text)' : 'var(--ink-text-2)',
-                    }}
-                  >
-                    <Icon name={selected.pinned ? 'pinOff' : 'pin'} size={13} />
-                    <span>
-                      {selected.pinned ? t('clipboard.action.unpin') : t('clipboard.action.pin')}
+                      {toast || t('clipboard.shortcuts')}
                     </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(selected)}
-                    className="px-2.5 py-1.5 rounded-md text-xs border flex items-center gap-1 cursor-pointer"
-                    style={{
-                      borderColor: 'var(--ink-line)',
-                      color: 'var(--ink-text-3)',
-                    }}
-                  >
-                    <Icon name="trash" size={13} />
-                    <span>{t('clipboard.action.delete')}</span>
-                  </button>
+                  </footer>
+                </>
+              ) : (
+                <div
+                  className="flex-1 flex items-center justify-center text-[11.5px]"
+                  style={{ color: 'var(--ink-text-3)' }}
+                >
+                  {t('clipboard.empty.title')}
                 </div>
-
-                <span className="text-[11px]" style={{ color: toast ? 'var(--ink-accent-text)' : 'var(--ink-text-3)' }}>
-                  {toast || t('clipboard.shortcuts')}
-                </span>
-              </footer>
-            </>
-          ) : (
-            <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--ink-text-3)' }}>
-              {t('clipboard.empty.title')}
-            </div>
-          )}
-        </section>
+              )}
+            </section>
+          </div>
+        </div>
       </div>
     </div>
   )

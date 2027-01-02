@@ -763,7 +763,7 @@ export default function Launcher({
         id: 'action_desktop',
         title: t('launcher.actionOpenDesktop'),
         subtitle: t('launcher.actionOpenDesktopSubtitle'),
-        icon: 'home',
+        icon: '/desktop.svg',
         action: () => onSelectTool('dashboard'),
       })
     }
@@ -2352,6 +2352,7 @@ export default function Launcher({
                 <div
                   className={`ui-launcher__icon${
                     (item.type === 'mac_app' && item.icon) ||
+                    (item.type === 'quick_action' && isImageIcon(item.icon)) ||
                     (item.type === 'builtin_tool' && isImageIcon(item.app_icon)) ||
                     (item.type === 'context_suggestion' && isImageIcon(item.app_icon)) ||
                     (item.type === 'vault_capsule' && isImageIcon(item.iconSrc || item.icon))

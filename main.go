@@ -225,6 +225,8 @@ func runDesktop(paths config.Paths, cfg config.Config, locale string) int {
 				CloseWall:            cb.CloseWall,
 				OpenWidget:           cb.OpenWidget,
 				OpenPopout:           cb.OpenPopout,
+				SetPopoutPinned:      cb.SetPopoutPinned,
+				ClosePopout:          cb.ClosePopout,
 				OpenLauncher:         cb.OpenLauncher,
 				HideLauncher:         cb.HideLauncher,
 				SetLauncherPinned:    cb.SetLauncherPinned,

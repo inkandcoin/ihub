@@ -12,6 +12,7 @@ import {
 } from './api'
 import { useAppName } from './appName'
 import { formatHotkey, desktopBridge } from './desktopBridge'
+import { parsePopoutRequest, resolvePluginPopoutUrl } from './quickPanelBridge'
 import Launcher, { type BuiltinToolItem } from './components/Launcher'
 import DialogHost from './components/DialogHost'
 import type { WallCustomize } from './components/Dashboard'
@@ -298,6 +299,33 @@ export default function App() {
           const h = Math.ceil(data.height)
           const bg = typeof data.bg === 'string' ? data.bg : undefined
           setPanelFrameLayout((prev) => (prev && prev.mode === 'flow' && prev.height === h && prev.bg === bg ? prev : { mode: 'flow', height: h, bg }))
+        }
+      } else if (data.type === 'ihub:popout') {
+        try {
+          const expectedOrigin = new URL(frame.src, window.location.origin).origin
+          if (event.origin !== expectedOrigin) return
+          const pop = parsePopoutRequest(data)
+          if (!pop) return
+          const target = resolvePluginPopoutUrl(frame.src, pop.path, window.location.origin)
+          if (!target) return
+          void api
+            .popoutWindow(target, pop.title || '', {
+              width: pop.width,
+              height: pop.height,
+              frameless: pop.frameless,
+              always_on_top: pop.alwaysOnTop,
+              state_key: pop.stateKey,
+            })
+            .then((res) => {
+              if (res.mode === 'browser' && res.url) {
+                const w = pop.width ?? 300
+                const h = pop.height ?? 320
+                window.open(res.url, '_blank', `popup,width=${w},height=${h},noopener,noreferrer`)
+              }
+            })
+            .catch(() => {})
+        } catch {
+          /* ignore invalid popout message */
         }
       }
     }
@@ -790,7 +818,7 @@ export default function App() {
                         setToolMenuQuery('')
                       }}
                     >
-                      <ToolIcon icon="dashboard" fallback="home" size={15} />
+                      <ToolIcon icon="/desktop.svg" fallback="dashboard" size={15} />
                       <span>{t('app.desktop')}</span>
                     </button>
                   )}
