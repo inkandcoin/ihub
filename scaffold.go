@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/inkandcoin/ihub/internal/capsule"
 	"github.com/inkandcoin/ihub/internal/config"
 	"github.com/inkandcoin/ihub/internal/i18n"
 	"github.com/inkandcoin/ihub/internal/plugin"
@@ -66,13 +72,208 @@ func runCapsuleCmd(paths config.Paths, locale string, args []string) int {
 	if args[0] == "new" {
 		return runCapsuleNew(paths, locale, args[1:])
 	}
+	if args[0] == "market" {
+		return runCapsuleMarket(locale, args[1:])
+	}
+	if args[0] == "install" {
+		return runCapsuleInstall(paths, locale, args[1:])
+	}
+	if args[0] == "upgrade" {
+		return runCapsuleUpgrade(paths, locale, args[1:])
+	}
 	zh := i18n.NormalizeLocale(locale) == i18n.LocaleZhCN
 	if zh {
-		fmt.Fprintf(os.Stderr, "用法：ihub capsule <list | new [--title <标题>] <id>>\n")
+		fmt.Fprintf(os.Stderr, "用法：ihub capsule <list | market | install <id|owner/repo> | new <id> | upgrade <id> [新HTML路径或URL]>\n")
 	} else {
-		fmt.Fprintf(os.Stderr, "Usage: ihub capsule <list | new [--title <title>] <id>>\n")
+		fmt.Fprintf(os.Stderr, "Usage: ihub capsule <list | market | install <id|owner/repo> | new <id> | upgrade <id> [new-html-path-or-url]>\n")
 	}
 	return 2
+}
+
+func runCapsuleMarket(locale string, args []string) int {
+	fs := flag.NewFlagSet("capsule market", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	catalog, err := capsule.FetchCatalog(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		printJSON(map[string]any{"ok": true, "capsules": catalog})
+		return 0
+	}
+	zh := i18n.NormalizeLocale(locale) == i18n.LocaleZhCN
+	if len(catalog) == 0 {
+		if zh {
+			fmt.Println("胶囊市场当前暂无条目。")
+		} else {
+			fmt.Println("No capsules listed in catalog yet.")
+		}
+		return 0
+	}
+	for _, c := range catalog {
+		desc := c.Description
+		if zh && c.DescriptionZH != "" {
+			desc = c.DescriptionZH
+		}
+		fmt.Printf("%-18s %-38s %s\n", c.ID, c.Repo, desc)
+	}
+	return 0
+}
+
+func runCapsuleInstall(paths config.Paths, locale string, args []string) int {
+	fs := flag.NewFlagSet("capsule install", flag.ContinueOnError)
+	asset := fs.String("asset", "", "preferred HTML asset filename")
+	ref := fs.String("ref", "", "fallback git branch/ref")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() < 1 {
+		fmt.Fprintf(os.Stderr, "Usage: ihub capsule install [--asset <file.html>] [--ref <branch>] <id | owner/repo>\n")
+		return 2
+	}
+	if err := paths.EnsureLayout(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	store := capsule.NewStore(paths.CapsulesDir)
+	metaStore := capsule.NewMetaStore(filepath.Join(paths.StateDir, "capsules.json"))
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	res, err := capsule.InstallFromMarket(ctx, store, metaStore, fs.Arg(0), *asset, *ref)
+	if err != nil {
+		if errors.Is(err, capsule.ErrSelfContainedLocked) {
+			fmt.Fprintf(os.Stderr, "error: %s\n", i18n.T(locale, "err.capsule_self_contained_locked"))
+		} else {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		return 1
+	}
+	zh := i18n.NormalizeLocale(locale) == i18n.LocaleZhCN
+	if zh {
+		action := "已安装"
+		if res.Upgraded {
+			action = "已安全升级"
+		}
+		fmt.Printf("✓ %s胶囊 %s（%s · 来源 %s/%s）\n", action, res.Relpath, res.Version, res.Repo, res.Method)
+	} else {
+		action := "Installed"
+		if res.Upgraded {
+			action = "Upgraded"
+		}
+		fmt.Printf("✓ %s capsule %s (%s via %s/%s)\n", action, res.Relpath, res.Version, res.Repo, res.Method)
+	}
+	return 0
+}
+
+func runCapsuleUpgrade(paths config.Paths, locale string, args []string) int {
+	zh := i18n.NormalizeLocale(locale) == i18n.LocaleZhCN
+	if len(args) < 1 {
+		if zh {
+			fmt.Fprintf(os.Stderr, "用法：ihub capsule upgrade <id|relpath> [新HTML文件路径或https://URL]\n")
+		} else {
+			fmt.Fprintf(os.Stderr, "Usage: ihub capsule upgrade <id|relpath> [new-html-path-or-url]\n")
+		}
+		return 2
+	}
+	store := capsule.NewStore(paths.CapsulesDir)
+	metaStore := capsule.NewMetaStore(filepath.Join(paths.StateDir, "capsules.json"))
+	targetArg := strings.TrimSpace(args[0])
+	sourceArg := ""
+	if len(args) >= 2 {
+		sourceArg = strings.TrimSpace(args[1])
+	}
+
+	// Resolve targetArg: accept exact relpath (e.g. quick-pad/index.html) or directory/name shorthand (quick-pad).
+	rel := ""
+	for _, e := range store.List() {
+		if e.Path == targetArg || e.Name == targetArg || e.Path == targetArg+"/index.html" || e.Path == targetArg+".html" {
+			rel = e.Path
+			break
+		}
+	}
+	if rel == "" {
+		if zh {
+			fmt.Fprintf(os.Stderr, "错误：未找到胶囊 %q\n", targetArg)
+		} else {
+			fmt.Fprintf(os.Stderr, "error: capsule %q not found\n", targetArg)
+		}
+		return 1
+	}
+
+	// No explicit file/URL -> upgrade from bound GitHub repo (or matching catalog ID)
+	if sourceArg == "" {
+		m := metaStore.GetEntry(rel)
+		target := strings.TrimSpace(m.Repo)
+		if target == "" {
+			target = targetArg
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		res, err := capsule.InstallFromMarket(ctx, store, metaStore, target, m.Asset, "")
+		if err != nil {
+			if errors.Is(err, capsule.ErrSelfContainedLocked) {
+				fmt.Fprintf(os.Stderr, "error: %s\n", i18n.T(locale, "err.capsule_self_contained_locked"))
+			} else {
+				fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			}
+			return 1
+		}
+		if zh {
+			fmt.Printf("✓ 已安全升级胶囊 %s 至 %s（%s/%s，已保留 data/ 数据与 .bak 备份）\n", res.Relpath, res.Version, res.Repo, res.Method)
+		} else {
+			fmt.Printf("✓ Upgraded capsule %s to %s (%s/%s; data/ untouched, .bak saved)\n", res.Relpath, res.Version, res.Repo, res.Method)
+		}
+		return 0
+	}
+
+	var data []byte
+	var err error
+	if strings.HasPrefix(sourceArg, "https://") || strings.HasPrefix(sourceArg, "http://127.0.0.1") || strings.HasPrefix(sourceArg, "http://localhost") {
+		client := &http.Client{Timeout: 20 * time.Second}
+		resp, gerr := client.Get(sourceArg)
+		if gerr != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", gerr)
+			return 1
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			fmt.Fprintf(os.Stderr, "error: download failed (HTTP %d)\n", resp.StatusCode)
+			return 1
+		}
+		data, err = io.ReadAll(io.LimitReader(resp.Body, capsule.MaxCapsuleBytes+1))
+	} else {
+		data, err = os.ReadFile(config.ExpandHome(sourceArg))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if len(data) == 0 || len(data) > capsule.MaxCapsuleBytes {
+		fmt.Fprintf(os.Stderr, "error: invalid capsule HTML size (%d bytes)\n", len(data))
+		return 1
+	}
+
+	if _, err := store.Upgrade(rel, data); err != nil {
+		if errors.Is(err, capsule.ErrSelfContainedLocked) {
+			fmt.Fprintf(os.Stderr, "error: %s\n", i18n.T(locale, "err.capsule_self_contained_locked"))
+		} else {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		}
+		return 1
+	}
+	if zh {
+		fmt.Printf("✓ 已安全升级胶囊 %s（已保留 data/ 数据，上一版 HTML 已备份至 .bak/）\n", rel)
+	} else {
+		fmt.Printf("✓ Upgraded capsule %s safely (data/ untouched; previous HTML backed up to .bak/)\n", rel)
+	}
+	return 0
 }
 
 func runCapsuleNew(paths config.Paths, locale string, args []string) int {
@@ -116,6 +317,7 @@ func runCapsuleNew(paths config.Paths, locale string, args []string) int {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="ihub-capsule-storage" content="data" />
   <title>%s</title>
   <script src="/__ihub/capsule-kit.js"></script>
   <style>

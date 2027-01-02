@@ -305,6 +305,38 @@ export type VaultCapsule = {
   meta?: CapsuleMeta
   has_data?: boolean
   has_backup?: boolean
+  storage?: 'data' | 'self-contained'
+  upgradeable?: boolean
+  repo?: string
+  asset?: string
+  version?: string
+}
+
+export type CapsuleMarketEntry = {
+  id: string
+  name: string
+  name_zh?: string
+  author?: string
+  description?: string
+  description_zh?: string
+  repo: string
+  asset?: string
+  ref?: string
+  installed?: boolean
+  installed_relpath?: string
+  installed_version?: string
+  storage?: 'data' | 'self-contained'
+  upgradeable?: boolean
+}
+
+export type CapsuleUpdateStatus = {
+  relpath: string
+  repo: string
+  current_version: string
+  latest_version: string
+  method: string
+  has_update: boolean
+  error?: string
 }
 
 export type VaultCapsules = {
@@ -717,6 +749,11 @@ export const capsules = {
         size_bytes: number
         has_data?: boolean
         has_backup?: boolean
+        storage?: 'data' | 'self-contained'
+        upgradeable?: boolean
+        repo?: string
+        asset?: string
+        version?: string
         title?: string
         icon?: string
         description?: string
@@ -741,6 +778,11 @@ export const capsules = {
       meta: c.meta,
       has_data: c.has_data,
       has_backup: c.has_backup,
+      storage: c.storage ?? 'data',
+      upgradeable: c.upgradeable ?? c.storage !== 'self-contained',
+      repo: c.repo,
+      asset: c.asset,
+      version: c.version,
       enabled: c.enabled !== false,
     }))
     return {
@@ -773,6 +815,32 @@ export const capsules = {
     request<{ ok: true; relpath: string; replaced?: boolean; unchanged?: boolean; bytes: number }>(
       '/api/capsules/import',
       { method: 'POST', body: JSON.stringify(body) },
+      { timeoutMs: 30_000 },
+    ),
+  upgradeCapsule: (body: {
+    relpath: string
+    content?: string
+    content_base64?: string
+    path?: string
+    source_url?: string
+  }) =>
+    request<{ ok: true; relpath: string; bytes: number; etag: string }>(
+      '/api/capsules/upgrade',
+      { method: 'POST', body: JSON.stringify(body) },
+      { timeoutMs: 30_000 },
+    ),
+  market: () =>
+    request<{ ok: true; capsules: CapsuleMarketEntry[] }>('/api/capsules/market', {}, { timeoutMs: 20_000 }),
+  installFromMarket: (body: { id?: string; repo?: string; asset?: string; ref?: string }) =>
+    request<{ ok: true; result: { relpath: string; version: string; method: string; upgraded: boolean } }>(
+      '/api/capsules/install',
+      { method: 'POST', body: JSON.stringify(body) },
+      { timeoutMs: 60_000 },
+    ),
+  checkUpdates: (relpath?: string) =>
+    request<{ ok: true; updates: Record<string, CapsuleUpdateStatus> }>(
+      '/api/capsules/check-updates',
+      { method: 'POST', body: JSON.stringify(relpath ? { relpath } : {}) },
       { timeoutMs: 30_000 },
     ),
   setMeta: (body: { relpath: string; title?: string | null; icon?: string | null; description?: string | null; order?: number | null; reset?: boolean }) =>

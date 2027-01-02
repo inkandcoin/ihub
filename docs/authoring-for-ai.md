@@ -36,9 +36,12 @@ Include the host kit for theme sync + ETag-safe atomic persistence (`./data/stat
 </script>
 ```
 
-**Security rules (enforced by host)**:
+**Security & storage rules (enforced by host)**:
 - Strict CSP (`connect-src 'self'`; external APIs require explicit user opt-in in `ihub.yaml` → `capsules.connect_hosts`).
 - Capsules NEVER have access to host `/api/*` endpoints (`403 Forbidden`).
+- **Storage modes**:
+  - `data` (default, `<meta name="ihub-capsule-storage" content="data">`): persist state under `./data/*.json`; client `PUT` to `.html` is blocked (`403`), and the HTML program can be upgraded safely anytime (`ihub capsule upgrade <id> <new.html>` or Settings UI) without touching `data/`.
+  - `self-contained` (`<meta name="ihub-capsule-storage" content="self-contained">`, or auto-detected TiddlyWiki): allowed to `PUT` its own `.html` file, and **locked** (`409 Conflict`) against direct overwrite upgrades to protect embedded user data.
 - Use CSS custom properties `--ink-0`, `--ink-1`, `--ink-2`, `--ink-text`, `--ink-text-2`, `--ink-line` so your capsule matches every ihub light/dark skin automatically.
 
 ---

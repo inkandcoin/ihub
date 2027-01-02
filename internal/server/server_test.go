@@ -92,18 +92,30 @@ func TestServerSecurityIsolationAndCoreRoutes(t *testing.T) {
 		t.Fatalf("unexpected subdomain plugin proxy: %d %s", recPing.Code, recPing.Body.String())
 	}
 
-	// 6. Capsule PUT + If-Match ETag 412
-	recPut1 := httptest.NewRecorder()
-	h.ServeHTTP(recPut1, httptest.NewRequest(http.MethodPut, "/capsules/note.html", bytes.NewBufferString("<h1>v1</h1>")))
-	if recPut1.Code != http.StatusOK {
-		t.Fatalf("put v1 failed: %d", recPut1.Code)
+	// 6. Capsule PUT policy + If-Match ETag 412:
+	//    - Standard HTML rejects client PUT self-rewrite (403)
+	//    - ./data/* files & self-contained HTML (e.g. TiddlyWiki) accept PUT with If-Match ETag 412
+	recPutBad := httptest.NewRecorder()
+	h.ServeHTTP(recPutBad, httptest.NewRequest(http.MethodPut, "/capsules/note.html", bytes.NewBufferString("<h1>v1</h1>")))
+	if recPutBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for standard HTML PUT, got %d", recPutBad.Code)
 	}
-	reqPutStale := httptest.NewRequest(http.MethodPut, "/capsules/note.html", bytes.NewBufferString("<h1>v2</h1>"))
+	recPut1 := httptest.NewRecorder()
+	h.ServeHTTP(recPut1, httptest.NewRequest(http.MethodPut, "/capsules/app/data/state.json", bytes.NewBufferString(`{"v":1}`)))
+	if recPut1.Code != http.StatusOK {
+		t.Fatalf("put data v1 failed: %d", recPut1.Code)
+	}
+	reqPutStale := httptest.NewRequest(http.MethodPut, "/capsules/app/data/state.json", bytes.NewBufferString(`{"v":2}`))
 	reqPutStale.Header.Set("If-Match", `"sha256-stale"`)
 	recPutStale := httptest.NewRecorder()
 	h.ServeHTTP(recPutStale, reqPutStale)
 	if recPutStale.Code != http.StatusPreconditionFailed {
 		t.Fatalf("expected 412 for stale capsule If-Match, got %d", recPutStale.Code)
+	}
+	recPutSelf := httptest.NewRecorder()
+	h.ServeHTTP(recPutSelf, httptest.NewRequest(http.MethodPut, "/capsules/wiki.html", bytes.NewBufferString(`<!doctype html><meta name="ihub-capsule-storage" content="self-contained"><h1>v1</h1>`)))
+	if recPutSelf.Code != http.StatusOK {
+		t.Fatalf("self-contained HTML PUT failed: %d %s", recPutSelf.Code, recPutSelf.Body.String())
 	}
 
 	// 7. 2D Wall API (/api/dashboard/wall, /api/dashboard/cells, /api/tools)

@@ -19,7 +19,8 @@ import (
 	"github.com/inkandcoin/ihub/internal/config"
 )
 
-// Meta holds the declared (user-edited) overlay fields for one capsule relpath.
+// Meta holds the declared (user-edited) overlay fields and optional marketplace
+// provenance for one capsule relpath.
 // Declared fields never create or hide a capsule on disk; Disabled only hides it from launchers.
 type Meta struct {
 	Title       string `json:"title,omitempty"`
@@ -27,6 +28,10 @@ type Meta struct {
 	Description string `json:"description,omitempty"`
 	Order       *int   `json:"order,omitempty"`
 	Disabled    bool   `json:"disabled,omitempty"`
+	Repo        string `json:"repo,omitempty"`
+	Asset       string `json:"asset,omitempty"`
+	Version     string `json:"version,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 }
 
 type metaDisk struct {

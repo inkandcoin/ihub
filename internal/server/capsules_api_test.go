@@ -180,10 +180,38 @@ func TestCapsuleManagementAPI(t *testing.T) {
 		t.Fatalf("HEAD should return ETag and empty body, got etag=%q len=%d", headRec.Header().Get("ETag"), headRec.Body.Len())
 	}
 
-	// Delete directory capsule keeping data
+	// Safe upgrade for standard directory capsule preserves data/ and creates .bak
 	_ = os.MkdirAll(filepath.Join(paths.CapsulesDir, "dirapp", "data"), 0o755)
-	_ = os.WriteFile(filepath.Join(paths.CapsulesDir, "dirapp", "index.html"), []byte("<html>d</html>"), 0o644)
+	_ = os.WriteFile(filepath.Join(paths.CapsulesDir, "dirapp", "index.html"), []byte("<html>v1</html>"), 0o644)
 	_ = os.WriteFile(filepath.Join(paths.CapsulesDir, "dirapp", "data", "keep.json"), []byte("1"), 0o644)
+
+	upgRec := do(http.MethodPost, "/api/capsules/upgrade", map[string]any{
+		"relpath": "dirapp/index.html",
+		"content": "<html>v2</html>",
+	})
+	if upgRec.Code != http.StatusOK {
+		t.Fatalf("upgrade failed: %d %s", upgRec.Code, upgRec.Body.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(paths.CapsulesDir, "dirapp", "data", "keep.json")); string(b) != "1" {
+		t.Fatalf("data/ must survive upgrade, got %q", string(b))
+	}
+
+	// Self-contained capsule (TiddlyWiki) MUST be locked against upgrade and replace-import
+	twRec := do(http.MethodPost, "/api/capsules/import", map[string]any{
+		"filename": "mywiki.html",
+		"content":  `<!doctype html><meta name="application-name" content="TiddlyWiki"><body>notes</body>`,
+	})
+	if twRec.Code != http.StatusOK {
+		t.Fatalf("import self-contained failed: %s", twRec.Body.String())
+	}
+	if r := do(http.MethodPost, "/api/capsules/upgrade", map[string]any{"relpath": "mywiki.html", "content": "<html>empty</html>"}); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict upgrading self-contained capsule, got %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodPost, "/api/capsules/import", map[string]any{"filename": "mywiki.html", "content": "<html>empty</html>", "replace": true}); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict replace-importing self-contained capsule, got %d %s", r.Code, r.Body.String())
+	}
+
+	// Delete directory capsule keeping data
 	delRec := do(http.MethodPost, "/api/capsules/delete", map[string]any{"relpath": "dirapp/index.html", "remove_data": false})
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("delete failed: %s", delRec.Body.String())

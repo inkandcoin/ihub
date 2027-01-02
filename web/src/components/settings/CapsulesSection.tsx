@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { capsules as capsuleApi, settings as settingsApi, type VaultCapsule, type VaultCapsules } from '../../api'
+import {
+  capsules as capsuleApi,
+  settings as settingsApi,
+  type CapsuleMarketEntry,
+  type CapsuleUpdateStatus,
+  type VaultCapsule,
+  type VaultCapsules,
+} from '../../api'
 import { Icon } from '../icons/Icon'
 import { ToolIcon } from '../icons/ToolIcon'
 
@@ -29,6 +36,9 @@ const EMPTY_META = { title: '', icon: '', description: '', order: '' }
 
 export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
   const [lib, setLib] = useState<VaultCapsules | null>(null)
+  const [market, setMarket] = useState<CapsuleMarketEntry[] | null>(null)
+  const [marketError, setMarketError] = useState('')
+  const [updates, setUpdates] = useState<Record<string, CapsuleUpdateStatus>>({})
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
 
@@ -38,6 +48,9 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
 
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState(EMPTY_META)
+  const [upgrading, setUpgrading] = useState<string | null>(null)
+  const [upgradeAddr, setUpgradeAddr] = useState('')
+  const upgradeFileRef = useRef<HTMLInputElement | null>(null)
   const [confirming, setConfirming] = useState<{ relpath: string; kind: 'delete' | 'restore' } | null>(null)
   const [removeData, setRemoveData] = useState(false)
 
@@ -53,9 +66,21 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
     }
   }, [notify])
 
+  const loadMarket = useCallback(async () => {
+    try {
+      setMarketError('')
+      const res = await capsuleApi.market()
+      setMarket(res.capsules ?? [])
+    } catch (err) {
+      setMarket([])
+      setMarketError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
   useEffect(() => {
     void loadList()
-  }, [loadList])
+    void loadMarket()
+  }, [loadList, loadMarket])
 
   const wrap = (fn: () => Promise<void>) =>
     runMgmt(async () => {
@@ -218,6 +243,96 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
       setConfirming(null)
       await loadList()
       notify(zh ? `已从最近 .bak 备份恢复「${c.title || c.name}」` : `Restored ${c.title || c.name} from latest .bak backup`)
+    })
+
+  const doUpgradeFile = (c: VaultCapsule, fileList: FileList | null) => {
+    const file = fileList?.[0]
+    if (!file) return
+    void wrap(async () => {
+      if (lib && file.size > lib.max_bytes) {
+        notify(`${file.name}: ${zh ? '超过 32 MiB 大小限制' : 'exceeds 32 MiB limit'}`, 'error')
+        return
+      }
+      await capsuleApi.upgradeCapsule({
+        relpath: c.relpath,
+        content_base64: toBase64(await file.arrayBuffer()),
+      })
+      if (upgradeFileRef.current) upgradeFileRef.current.value = ''
+      setUpgrading(null)
+      setUpgradeAddr('')
+      await loadList()
+      notify(
+        zh
+          ? `已安全升级「${c.title || c.name}」（data/ 数据保持不动，旧版已存至 .bak）`
+          : `Upgraded ${c.title || c.name} safely (data/ untouched; previous version backed up to .bak)`,
+      )
+    })
+  }
+
+  const doUpgradeAddr = (c: VaultCapsule) => {
+    const raw = upgradeAddr.trim()
+    if (!raw) return
+    void wrap(async () => {
+      const isWeb = /^https?:\/\//i.test(raw)
+      await capsuleApi.upgradeCapsule({
+        relpath: c.relpath,
+        ...(isWeb ? { source_url: raw } : { path: raw }),
+      })
+      setUpgrading(null)
+      setUpgradeAddr('')
+      await loadList()
+      notify(
+        zh
+          ? `已安全升级「${c.title || c.name}」（data/ 数据保持不动，旧版已存至 .bak）`
+          : `Upgraded ${c.title || c.name} safely (data/ untouched; previous version backed up to .bak)`,
+      )
+    })
+  }
+
+  const doMarketInstall = (entry: CapsuleMarketEntry) =>
+    wrap(async () => {
+      const res = await capsuleApi.installFromMarket({
+        id: entry.id,
+        repo: entry.repo,
+        asset: entry.asset,
+        ref: entry.ref,
+      })
+      await Promise.all([loadList(), loadMarket()])
+      const label = (zh && entry.name_zh) || entry.name
+      notify(
+        res.result.upgraded
+          ? (zh ? `已安全升级「${label}」至 ${res.result.version}` : `Upgraded ${label} to ${res.result.version}`)
+          : (zh ? `已安装胶囊「${label}」（${res.result.version}）` : `Installed capsule ${label} (${res.result.version})`),
+      )
+    })
+
+  const doCheckUpdates = () =>
+    wrap(async () => {
+      const res = await capsuleApi.checkUpdates()
+      const map = res.updates ?? {}
+      setUpdates(map)
+      const count = Object.values(map).filter((u) => u.has_update).length
+      notify(
+        count > 0
+          ? (zh ? `发现 ${count} 个胶囊有新版本可升级` : `${count} capsule update(s) available`)
+          : (zh ? '已绑定的胶囊均为最新版本' : 'All tracked capsules are up to date'),
+      )
+    })
+
+  const doRepoUpgrade = (c: VaultCapsule) =>
+    wrap(async () => {
+      await capsuleApi.upgradeCapsule({ relpath: c.relpath })
+      setUpdates((prev) => {
+        const next = { ...prev }
+        delete next[c.relpath]
+        return next
+      })
+      await Promise.all([loadList(), loadMarket()])
+      notify(
+        zh
+          ? `已从 GitHub Release 安全升级「${c.title || c.name}」（data/ 保持不动）`
+          : `Upgraded ${c.title || c.name} from GitHub Release safely (data/ untouched)`,
+      )
     })
 
   const openCapsule = (c: VaultCapsule) => {
@@ -430,13 +545,70 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
         </div>
       </section>
 
+      {/* ── Capsule market card ────────────────────────────────── */}
+      <section className="st-card" data-section="capsule-market">
+        <div className="st-card__head" style={{ justifyContent: 'space-between' }}>
+          <h3 className="st-card__title">
+            <Icon name="capsule" size={14} />
+            {zh ? '胶囊市场（GitHub Release）' : 'Capsule Market (GitHub Releases)'}
+          </h3>
+          <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost" disabled={busy} onClick={() => void loadMarket()}>
+            <Icon name="refresh" size={12} />
+            {zh ? '刷新市场' : 'Refresh'}
+          </button>
+        </div>
+        {market === null ? (
+          <div className="st-row"><span className="ui-meta">{zh ? '正在加载胶囊市场…' : 'Loading capsule catalog…'}</span></div>
+        ) : marketError ? (
+          <div className="st-row"><span className="ui-meta">{zh ? `读取市场失败：${marketError}` : `Catalog unavailable: ${marketError}`}</span></div>
+        ) : market.length === 0 ? (
+          <div className="st-row"><span className="ui-meta">{zh ? '市场索引中暂无胶囊条目。' : 'No capsules in the marketplace registry yet.'}</span></div>
+        ) : (
+          market.map((m) => {
+            const label = (zh && m.name_zh) || m.name
+            const desc = (zh && m.description_zh) || m.description || ''
+            const locked = m.installed && m.storage === 'self-contained'
+            return (
+              <div key={m.id} className="st-row">
+                <div className="st-row__info">
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                    <span className="st-row__label">{label}</span>
+                    <span className="ui-mono ui-meta" style={{ fontSize: 11 }}>{m.repo}</span>
+                    {m.installed && (
+                      <span className="ui-badge ui-badge--ok">
+                        {zh ? '已安装' : 'Installed'}{m.installed_version ? ` · ${m.installed_version}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  {desc && <p className="st-row__desc">{desc}</p>}
+                </div>
+                <div className="st-row__ctrl">
+                  <button
+                    type="button"
+                    className={`ui-btn ui-btn--sm${m.installed ? '' : ' ui-btn--primary'}`}
+                    disabled={busy || !libraryEnabled || locked}
+                    onClick={() => void doMarketInstall(m)}
+                  >
+                    {locked ? (zh ? '已锁定' : 'Locked') : m.installed ? (zh ? '检查/升级' : 'Upgrade') : (zh ? '一键安装' : 'Install')}
+                  </button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </section>
+
       {/* ── Capsule list card ──────────────────────────────────── */}
       <section className="st-card" data-section="capsule-list">
-        <div className="st-card__head">
+        <div className="st-card__head" style={{ justifyContent: 'space-between' }}>
           <h3 className="st-card__title">
             <Icon name="capsule" size={14} />
             {zh ? `胶囊列表（${items.length}）` : `Capsule List (${items.length})`}
           </h3>
+          <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost" disabled={busy} onClick={() => void doCheckUpdates()}>
+            <Icon name="refresh" size={12} />
+            {zh ? '检查更新' : 'Check Updates'}
+          </button>
         </div>
 
         <div className="st-row st-row--stack" style={{ paddingBottom: 10 }}>
@@ -469,6 +641,8 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
           items.map((c) => {
             const isDisabled = c.enabled === false
             const isEditing = editing === c.relpath
+            const isUpgrading = upgrading === c.relpath
+            const isSelfContained = c.storage === 'self-contained'
             const hasMeta = !!c.meta && Object.keys(c.meta).length > 0
             const confirm = confirming?.relpath === c.relpath ? confirming.kind : null
             const folderCapsule = c.relpath.includes('/')
@@ -487,6 +661,30 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-text)' }}>{c.title || c.name}</span>
                       <span className="ui-mono ui-meta" style={{ fontSize: 11 }}>{c.relpath}</span>
+                      {isSelfContained ? (
+                        <span
+                          className="ui-badge ui-badge--warn"
+                          title={
+                            zh
+                              ? '数据保存在 HTML 本体中（如 TiddlyWiki），已锁定禁止直接覆盖升级以免丢失数据'
+                              : 'User data is embedded inside this HTML file (e.g. TiddlyWiki); direct overwrite upgrade is locked to prevent data loss'
+                          }
+                        >
+                          {zh ? '文档内嵌数据 · 锁定升级' : 'Self-contained · Locked'}
+                        </span>
+                      ) : (
+                        <span
+                          className="ui-badge"
+                          title={
+                            zh
+                              ? '程序与 data/ 数据分离，可安全一键升级 HTML 程序'
+                              : 'Code and data/ are separated; safe for in-place HTML upgrade'
+                          }
+                        >
+                          {zh ? '程序/数据分离' : 'Separated'}
+                        </span>
+                      )}
+                      {c.version && <span className="ui-badge ui-mono">{c.version}</span>}
                       {isDisabled && <span className="ui-badge ui-badge--warn">{zh ? '已停用' : 'Disabled'}</span>}
                       {hasMeta && <span className="ui-badge">{zh ? '自定义' : 'Custom'}</span>}
                       {c.has_backup && <span className="ui-badge ui-badge--ok">{zh ? '有备份' : 'Backup'}</span>}
@@ -495,7 +693,7 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
                       <div className="ui-meta" style={{ marginTop: 2 }} title={c.description}>{c.description}</div>
                     )}
                     <div className="ui-meta ui-mono" style={{ marginTop: 2, fontSize: 11, wordBreak: 'break-all' }}>
-                      {sizeLabel(c.bytes)} · {c.url}{c.has_data ? (zh ? ' · 含数据目录' : ' · has data/') : ''}
+                      {sizeLabel(c.bytes)} · {c.url}{c.has_data ? (zh ? ' · 含数据目录' : ' · has data/') : ''}{c.repo ? ` · ${c.repo}` : ''}
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -505,11 +703,45 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
                         {zh ? '打开' : 'Open'}
                       </button>
                     )}
+                    {!isSelfContained && c.repo && updates[c.relpath]?.has_update && (
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn--sm ui-btn--primary"
+                        disabled={busy}
+                        onClick={() => void doRepoUpgrade(c)}
+                      >
+                        {zh ? `升级到 ${updates[c.relpath].latest_version}` : `Update to ${updates[c.relpath].latest_version}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="ui-btn ui-btn--sm"
+                      disabled={busy || isSelfContained}
+                      title={
+                        isSelfContained
+                          ? (zh
+                              ? '数据内嵌在 HTML 本体中，禁止直接覆盖升级；请在应用内导出或使用自带升级器'
+                              : 'Locked: user data is embedded inside the HTML file; export or use its built-in upgrader')
+                          : (zh ? '仅替换程序 HTML，保留 data/ 数据与 .bak 备份' : 'Replace HTML program only while keeping data/ and .bak backup')
+                      }
+                      onClick={() => {
+                        setEditing(null)
+                        setConfirming(null)
+                        setUpgradeAddr('')
+                        setUpgrading(isUpgrading ? null : c.relpath)
+                      }}
+                    >
+                      {isSelfContained ? (zh ? '已锁定' : 'Locked') : (zh ? '升级程序' : 'Upgrade')}
+                    </button>
                     <button
                       type="button"
                       className="ui-btn ui-btn--sm"
                       disabled={busy}
-                      onClick={() => (isEditing ? setEditing(null) : startEdit(c))}
+                      onClick={() => {
+                        setUpgrading(null)
+                        if (isEditing) setEditing(null)
+                        else startEdit(c)
+                      }}
                     >
                       {zh ? '编辑' : 'Edit'}
                     </button>
@@ -540,6 +772,55 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
                     </button>
                   </div>
                 </div>
+
+                {isUpgrading && !isSelfContained && (
+                  <div style={{ borderTop: '1px solid var(--ink-line)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }} data-capsule-upgrade={c.relpath}>
+                    <div className="ui-meta">
+                      {zh
+                        ? '安全升级：仅替换此胶囊的程序 HTML 文件，自动把当前版本存为 .bak，绝不触碰 data/ 数据目录。'
+                        : 'Safe upgrade: replaces only this capsule’s HTML file, saves the current version to .bak, and never touches data/.'}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                      <input
+                        ref={upgradeFileRef}
+                        type="file"
+                        accept=".html,.htm,text/html"
+                        style={{ display: 'none' }}
+                        onChange={(e) => doUpgradeFile(c, e.target.files)}
+                      />
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn--sm ui-btn--primary"
+                        disabled={busy}
+                        onClick={() => upgradeFileRef.current?.click()}
+                      >
+                        {zh ? '选择新版 HTML…' : 'Choose New HTML…'}
+                      </button>
+                      <input
+                        type="text"
+                        className="ui-input ui-mono"
+                        style={{ flex: 1, minWidth: 220 }}
+                        placeholder={zh ? '或粘贴新版 https:// 链接 / 本机路径' : 'Or paste new https:// URL or local path'}
+                        value={upgradeAddr}
+                        onChange={(e) => setUpgradeAddr(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') doUpgradeAddr(c)
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ui-btn ui-btn--sm"
+                        disabled={busy || !upgradeAddr.trim()}
+                        onClick={() => doUpgradeAddr(c)}
+                      >
+                        {zh ? '确认升级' : 'Apply'}
+                      </button>
+                      <button type="button" className="ui-btn ui-btn--sm ui-btn--ghost" onClick={() => setUpgrading(null)}>
+                        {zh ? '取消' : 'Cancel'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {isEditing && (
                   <div style={{ borderTop: '1px solid var(--ink-line)', paddingTop: 12 }} data-capsule-editor={c.relpath}>

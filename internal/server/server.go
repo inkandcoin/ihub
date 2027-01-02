@@ -758,7 +758,13 @@ func NewHandler(deps Dependencies) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		etag, err := deps.Capsules.Save(rel, body, r.Header.Get("If-Match"))
+		etag, err := deps.Capsules.SaveClientPUT(rel, body, r.Header.Get("If-Match"))
+		if errors.Is(err, capsule.ErrHTMLPutForbidden) {
+			cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+			loc := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": i18n.T(loc, "err.capsule_html_put_forbidden")})
+			return
+		}
 		if errors.Is(err, capsule.ErrConflict) {
 			writeJSON(w, http.StatusPreconditionFailed, map[string]any{"ok": false, "error": "ETag mismatch"})
 			return

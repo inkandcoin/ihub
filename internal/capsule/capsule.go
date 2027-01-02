@@ -26,11 +26,12 @@ var (
 
 // Entry describes a discovered capsule.
 type Entry struct {
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	URL       string `json:"url"`
-	SizeBytes int64  `json:"size_bytes"`
-	HasData   bool   `json:"has_data"`
+	Name      string      `json:"name"`
+	Path      string      `json:"path"`
+	URL       string      `json:"url"`
+	SizeBytes int64       `json:"size_bytes"`
+	HasData   bool        `json:"has_data"`
+	Storage   StorageMode `json:"storage"`
 }
 
 // Store hosts capsules rooted at a directory.
@@ -124,6 +125,7 @@ func (s *Store) List() []Entry {
 			URL:       "/capsules/" + relSlash,
 			SizeBytes: size,
 			HasData:   hasData,
+			Storage:   s.StorageModeOf(relSlash),
 		})
 		return nil
 	})

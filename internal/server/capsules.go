@@ -34,6 +34,11 @@ type richCapsule struct {
 	URL         string         `json:"url"`
 	SizeBytes   int64          `json:"size_bytes"`
 	HasData     bool           `json:"has_data"`
+	Storage     string         `json:"storage"`
+	Upgradeable bool           `json:"upgradeable"`
+	Repo        string         `json:"repo,omitempty"`
+	Asset       string         `json:"asset,omitempty"`
+	Version     string         `json:"version,omitempty"`
 	Title       string         `json:"title"`
 	Icon        string         `json:"icon"`
 	Description string         `json:"description"`
@@ -89,12 +94,21 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			metaOut["order"] = *m.Order
 		}
 		hasBak, _, _ := deps.Capsules.HasBackup(e.Path)
+		storageMode := e.Storage
+		if storageMode == "" {
+			storageMode = deps.Capsules.StorageModeOf(e.Path)
+		}
 		return richCapsule{
 			Name:        e.Name,
 			Path:        e.Path,
 			URL:         e.URL,
 			SizeBytes:   e.SizeBytes,
 			HasData:     e.HasData,
+			Storage:     string(storageMode),
+			Upgradeable: storageMode != capsule.StorageSelfContained,
+			Repo:        m.Repo,
+			Asset:       m.Asset,
+			Version:     m.Version,
 			Title:       title,
 			Icon:        icon,
 			Description: desc,
@@ -255,6 +269,119 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 		writeJSON(w, http.StatusOK, libraryInfo())
 	})
 
+	api.HandleFunc("GET /api/capsules/market", func(w http.ResponseWriter, r *http.Request) {
+		catalog, err := capsule.FetchCatalog(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error(), "capsules": []any{}})
+			return
+		}
+		installed := allItems()
+		byRepo := map[string]richCapsule{}
+		byID := map[string]richCapsule{}
+		for _, it := range installed {
+			if it.Repo != "" {
+				byRepo[strings.ToLower(it.Repo)] = it
+			}
+			byID[strings.ToLower(it.Name)] = it
+		}
+		out := make([]map[string]any, 0, len(catalog))
+		for _, c := range catalog {
+			normRepo, _ := capsule.NormalizeRepo(c.Repo)
+			var match richCapsule
+			var found bool
+			if normRepo != "" {
+				match, found = byRepo[strings.ToLower(normRepo)]
+			}
+			if !found {
+				match, found = byID[strings.ToLower(c.ID)]
+			}
+			entry := map[string]any{
+				"id":             c.ID,
+				"name":           c.Name,
+				"name_zh":        c.NameZH,
+				"author":         c.Author,
+				"description":    c.Description,
+				"description_zh": c.DescriptionZH,
+				"repo":           c.Repo,
+				"asset":          c.Asset,
+				"ref":            c.Ref,
+				"installed":      found,
+			}
+			if found {
+				entry["installed_relpath"] = match.Path
+				entry["installed_version"] = match.Version
+				entry["storage"] = match.Storage
+				entry["upgradeable"] = match.Upgradeable
+			}
+			out = append(out, entry)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "capsules": out})
+	})
+
+	api.HandleFunc("POST /api/capsules/install", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		locale := localeOf(r)
+		var body struct {
+			ID    string `json:"id"`
+			Repo  string `json:"repo"`
+			Asset string `json:"asset"`
+			Ref   string `json:"ref"`
+		}
+		if err := writeJSONBody(w, r, &body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if !libraryEnabled() {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_library_disabled")})
+			return
+		}
+		target := strings.TrimSpace(body.ID)
+		if target == "" {
+			target = strings.TrimSpace(body.Repo)
+		}
+		if target == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_invalid_name")})
+			return
+		}
+		res, err := capsule.InstallFromMarket(r.Context(), deps.Capsules, metaStore, target, body.Asset, body.Ref)
+		if errors.Is(err, capsule.ErrSelfContainedLocked) {
+			writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_self_contained_locked")})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		item, _ := findItem(res.Relpath)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"result":  res,
+			"capsule": item,
+		})
+	}))
+
+	api.HandleFunc("POST /api/capsules/check-updates", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Relpath string `json:"relpath"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body)
+		onlyRel := filepath.ToSlash(strings.TrimSpace(body.Relpath))
+		results := map[string]capsule.UpdateStatus{}
+		for _, it := range allItems() {
+			if onlyRel != "" && it.Path != onlyRel {
+				continue
+			}
+			if !it.Upgradeable {
+				continue
+			}
+			m := metaStore.GetEntry(it.Path)
+			if strings.TrimSpace(m.Repo) == "" {
+				continue
+			}
+			results[it.Path] = capsule.CheckUpdate(r.Context(), it.Path, m)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updates": results})
+	}))
+
 	api.HandleFunc("POST /api/capsules/import", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
 		locale := localeOf(r)
 		var body struct {
@@ -389,6 +516,10 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			if !body.Replace && bytes.Equal(existing, data) {
 				unchanged = true
 			} else if body.Replace {
+				if deps.Capsules.StorageModeOf(name) == capsule.StorageSelfContained {
+					writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_self_contained_locked")})
+					return
+				}
 				replaced = true
 			} else {
 				stem := strings.TrimSuffix(name, filepath.Ext(name))
@@ -420,6 +551,154 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			"unchanged":    unchanged,
 			"capsules_dir": root,
 			"capsule":      item,
+		})
+	}))
+
+	api.HandleFunc("POST /api/capsules/upgrade", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		locale := localeOf(r)
+		var body struct {
+			Relpath       string `json:"relpath"`
+			Content       string `json:"content"`
+			ContentBase64 string `json:"content_base64"`
+			Path          string `json:"path"`
+			SourceURL     string `json:"source_url"`
+		}
+		if err := writeJSONBody(w, r, &body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if !libraryEnabled() {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_library_disabled")})
+			return
+		}
+		rel := filepath.ToSlash(strings.TrimSpace(body.Relpath))
+		if rel == "" || !existsEntry(rel) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": i18n.T(locale, "err.not_found")})
+			return
+		}
+		if deps.Capsules.StorageModeOf(rel) == capsule.StorageSelfContained {
+			writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_self_contained_locked")})
+			return
+		}
+
+		// When no explicit source/content is supplied, upgrade from the capsule's bound GitHub repo (Release -> main fallback).
+		if strings.TrimSpace(body.SourceURL) == "" && strings.TrimSpace(body.Path) == "" && body.ContentBase64 == "" && body.Content == "" {
+			m := metaStore.GetEntry(rel)
+			if strings.TrimSpace(m.Repo) == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_empty")})
+				return
+			}
+			res, err := capsule.InstallFromMarket(r.Context(), deps.Capsules, metaStore, m.Repo, m.Asset, "")
+			if errors.Is(err, capsule.ErrSelfContainedLocked) {
+				writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_self_contained_locked")})
+				return
+			}
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			item, _ := findItem(res.Relpath)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":      true,
+				"relpath": res.Relpath,
+				"bytes":   res.Bytes,
+				"etag":    res.ETag,
+				"result":  res,
+				"capsule": item,
+			})
+			return
+		}
+
+		var data []byte
+		switch {
+		case strings.TrimSpace(body.SourceURL) != "":
+			rawURL := strings.TrimSpace(body.SourceURL)
+			u, err := url.Parse(rawURL)
+			loopback := false
+			if u != nil {
+				if strings.EqualFold(u.Hostname(), "localhost") {
+					loopback = true
+				} else if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+					loopback = true
+				}
+			}
+			if err != nil || u == nil || (u.Scheme != "https" && !(u.Scheme == "http" && loopback)) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_bad_url")})
+				return
+			}
+			client := &http.Client{Timeout: 20 * time.Second}
+			resp, err := client.Get(rawURL)
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": fmt.Sprintf("download failed: HTTP %d", resp.StatusCode)})
+				return
+			}
+			data, err = io.ReadAll(io.LimitReader(resp.Body, capsule.MaxCapsuleBytes+1))
+			if err != nil {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		case strings.TrimSpace(body.Path) != "":
+			p := config.ExpandHome(strings.TrimSpace(body.Path))
+			abs, err := filepath.Abs(p)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_invalid_name")})
+				return
+			}
+			st, err := os.Stat(abs)
+			if err != nil || st.IsDir() {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": errNotFoundMsg(locale)})
+				return
+			}
+			if st.Size() > capsule.MaxCapsuleBytes {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_too_large")})
+				return
+			}
+			data, err = os.ReadFile(abs)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		case body.ContentBase64 != "":
+			dec, err := base64.StdEncoding.DecodeString(body.ContentBase64)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.bad_json")})
+				return
+			}
+			data = dec
+		default:
+			data = []byte(body.Content)
+		}
+
+		if len(data) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_empty")})
+			return
+		}
+		if len(data) > capsule.MaxCapsuleBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_too_large")})
+			return
+		}
+
+		etag, err := deps.Capsules.Upgrade(rel, data)
+		if errors.Is(err, capsule.ErrSelfContainedLocked) {
+			writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": i18n.T(locale, "err.capsule_self_contained_locked")})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		item, _ := findItem(rel)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"relpath": rel,
+			"bytes":   len(data),
+			"etag":    etag,
+			"capsule": item,
 		})
 	}))
 
