@@ -15,7 +15,7 @@ A lightweight, low-memory, local-first personal desktop launcher, information wa
   - Plugins live in `~/.ihub/plugins/<id>/` (`manifest.json`, optional executable in any language, optional static `panel/`).
   - Unified **HTTP/1.1 (+ SSE)** over **Unix Domain Sockets (`0600`)** on Unix or **`127.0.0.1:0` + stdout JSON handshake** on Windows, authenticated with a per-launch random `X-IHub-Token`.
   - **Zero resident processes by default**: spawned on demand, reaped when idle, with SWR (`cache_ttl`) and optional `background_interval` wakeups.
-  - **Strict security**: panels isolated on `<id>.plugins.localhost` with strict CSP; plugin install/remove and settings writes require a management token plus same-origin checks and explicit confirmation.
+  - **Strict security**: panels isolated on `<id>.ihub.localhost` with strict CSP; plugin install/remove and settings writes require a management token plus same-origin checks and explicit confirmation.
 - **Built-in Lightweight Clipboard**: Local JSON index + PNG store, smart type detection, deduplication, pinning, search, and privacy-filtered macOS pasteboard monitoring.
 - **File-over-App Data Layout (`~/.ihub/`)**: Human-edited `ihub.yaml` separated from machine state, per-plugin `data/` and `cache/`, and ETag-protected atomic writes.
 - **Bilingual (`en` / `zh-CN`)**: First-class English and Simplified Chinese support across CLI, API, UI, and plugin manifests.

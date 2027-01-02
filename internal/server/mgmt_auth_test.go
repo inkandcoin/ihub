@@ -105,7 +105,7 @@ func TestAuthBootstrapAndOriginChecks(t *testing.T) {
 		{"non-loopback LAN client", "192.168.31.20:45678", map[string]string{"Origin": "http://127.0.0.1:8790"}},
 		{"non-loopback tailscale client", "100.64.0.2:45678", nil},
 		{"cross origin", "127.0.0.1:50002", map[string]string{"Origin": "https://evil.com", "Sec-Fetch-Site": "cross-site"}},
-		{"plugin subdomain origin", "127.0.0.1:50003", map[string]string{"Origin": "http://evil.plugins.localhost:8790"}},
+		{"plugin subdomain origin", "127.0.0.1:50003", map[string]string{"Origin": "http://evil.ihub.localhost:8790"}},
 		{"null origin", "127.0.0.1:50004", map[string]string{"Origin": "null"}},
 		{"sec-fetch-site cross-site", "127.0.0.1:50005", map[string]string{"Sec-Fetch-Site": "cross-site"}},
 		{"sec-fetch-site same-site", "127.0.0.1:50006", map[string]string{"Sec-Fetch-Site": "same-site"}},

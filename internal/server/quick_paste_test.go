@@ -35,7 +35,7 @@ func TestClipboardWriteAndPasteOriginGuard(t *testing.T) {
 	// Plugin origin cannot call host clipboard write-and-paste directly.
 	cross := httptest.NewRequest(http.MethodPost, "/api/clipboard/write-and-paste", strings.NewReader(`{"text":"evil"}`))
 	cross.Host = "127.0.0.1:8790"
-	cross.Header.Set("Origin", "http://evil.plugins.localhost:8790")
+	cross.Header.Set("Origin", "http://evil.ihub.localhost:8790")
 	crossRec := httptest.NewRecorder()
 	h.ServeHTTP(crossRec, cross)
 	if crossRec.Code != http.StatusForbidden {

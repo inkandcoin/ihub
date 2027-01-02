@@ -21,6 +21,7 @@ const CapsulesSection = lazy(() => import('./settings/CapsulesSection'))
 interface SettingsProps {
   onBack?: () => void
   initialTab?: SettingsTab
+  onTabChange?: (tab: SettingsTab) => void
 }
 
 type SettingsTab = 'general' | 'plugins' | 'capsules' | 'system'
@@ -106,11 +107,14 @@ function ModalDialog({
   )
 }
 
-export default function Settings({ onBack, initialTab = 'general' }: SettingsProps) {
+export default function Settings({ onBack, initialTab = 'general', onTabChange }: SettingsProps) {
   const { lang, setLang } = useI18n()
   const zh = lang === 'zh-CN'
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
+  useEffect(() => {
+    setActiveTab(initialTab)
+  }, [initialTab])
   const [pluginsSubTab, setPluginsSubTab] = useState<PluginsSubTab>('installed')
   const [pluginFilter, setPluginFilter] = useState<PluginFilter>('all')
   const [pluginQuery, setPluginQuery] = useState('')
@@ -528,29 +532,34 @@ export default function Settings({ onBack, initialTab = 'general' }: SettingsPro
     <div className="st-shell">
       {/* Left sub-navigation rail */}
       <nav className="st-nav" aria-label={zh ? '设置分类' : 'Settings sections'}>
-        <div className="st-nav__group">{zh ? '偏好设置' : 'Preferences'}</div>
-        {navItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setActiveTab(item.id)}
-            aria-current={activeTab === item.id ? 'page' : undefined}
-            className={`st-nav__item${activeTab === item.id ? ' is-active' : ''}`}
-          >
-            <Icon name={item.icon} size={15} />
-            <span className="st-nav__label">{item.label}</span>
-            {typeof item.count === 'number' && <span className="st-nav__count">{item.count}</span>}
-          </button>
-        ))}
+        <div className="st-nav__top">
+          {onBack && (
+            <button type="button" onClick={onBack} className="st-nav__back" title={zh ? '返回应用' : 'Back to app'}>
+              <Icon name="chevronLeft" size={16} />
+              <span>{zh ? '返回应用' : 'Back to app'}</span>
+            </button>
+          )}
+        </div>
 
-        <div className="st-nav__sep" />
-
-        {onBack && (
-          <button type="button" onClick={onBack} className="st-nav__item">
-            <Icon name="chevronLeft" size={15} />
-            <span className="st-nav__label">{zh ? '返回信息墙' : 'Back to Wall'}</span>
-          </button>
-        )}
+        <div className="st-nav__body">
+          <div className="st-nav__group">{zh ? '设置' : 'Settings'}</div>
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(item.id)
+                onTabChange?.(item.id)
+              }}
+              aria-current={activeTab === item.id ? 'page' : undefined}
+              className={`st-nav__item${activeTab === item.id ? ' is-active' : ''}`}
+            >
+              <Icon name={item.icon} size={15} />
+              <span className="st-nav__label">{item.label}</span>
+              {typeof item.count === 'number' && <span className="st-nav__count">{item.count}</span>}
+            </button>
+          ))}
+        </div>
 
         <div className="st-nav__meta">
           <span className="ui-meta ui-mono truncate" title={configPath}>
@@ -564,6 +573,7 @@ export default function Settings({ onBack, initialTab = 'general' }: SettingsPro
 
       {/* Main settings canvas */}
       <div className="st-content">
+        <div className="st-content__inner">
         {/* ── Tab: General & Appearance ─────────────────────────── */}
         {activeTab === 'general' && (
           <>
@@ -1344,6 +1354,7 @@ export default function Settings({ onBack, initialTab = 'general' }: SettingsPro
             </section>
           </>
         )}
+        </div>
       </div>
 
       {/* ── Install confirmation modal ────────────────────────────── */}

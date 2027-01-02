@@ -14,6 +14,7 @@ export const en = {
   'dashboard.editTooltip':
     'Edit desktop: drag to arrange, add from the component library, remove back to the library',
   'dashboard.library': 'Library',
+  'dashboard.library.capsuleGroup': 'Capsules',
   'dashboard.customize': 'Customize',
   'dashboard.refresh': 'Refresh now',
   'dashboard.gotIt': 'Got it',
@@ -219,6 +220,7 @@ export const zhCN = {
   'dashboard.done': '完成',
   'dashboard.editTooltip': '编辑桌面：拖动摆放、从组件库添加、移除回组件库',
   'dashboard.library': '组件库',
+  'dashboard.library.capsuleGroup': '胶囊',
   'dashboard.customize': '自定义',
   'dashboard.refresh': '手动刷新',
   'dashboard.gotIt': '知道了',

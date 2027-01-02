@@ -49,7 +49,7 @@ func TestPluginUDSAndTCPOnDemandAndIdleReaper(t *testing.T) {
 	if foundHello == nil || foundHello.Name != "你好世界" || !foundHello.HasPanel {
 		t.Fatalf("unexpected zh list: %+v", listZh)
 	}
-	if foundHello.PanelURL != "http://hello-world.plugins.localhost:8790/" {
+	if foundHello.PanelURL != "http://hello-world.ihub.localhost:8790/" {
 		t.Fatalf("unexpected isolated panel url: %q", listZh[0].PanelURL)
 	}
 

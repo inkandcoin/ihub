@@ -701,7 +701,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		_, _ = w.Write(data)
 	})
 
-	// Fallback path-based plugin panel & API proxy (used on remote hosts where *.plugins.localhost is unavailable).
+	// Fallback path-based plugin panel & API proxy (used on remote hosts where *.ihub.localhost is unavailable).
 	mux.HandleFunc("/plugins/{id}/panel/{rest...}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		servePluginRequest(w, r, deps, id, r.PathValue("rest"))
@@ -727,7 +727,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		fileServer.ServeHTTP(w, r)
 	})
 
-	// Top-level dispatcher: intercept <id>.plugins.localhost first so isolated plugin origins
+	// Top-level dispatcher: intercept <id>.ihub.localhost first so isolated plugin origins
 	// NEVER reach host /api/* routes!
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pluginID, ok := extractPluginSubdomain(r.Host); ok {
@@ -1128,7 +1128,32 @@ func servePluginRequest(w http.ResponseWriter, r *http.Request, deps Dependencie
 	}
 	w.Header().Set("Content-Security-Policy", plugin.PanelCSP())
 	w.Header().Set("Cache-Control", "no-store")
-	servePluginPanelFile(w, r, filePath, normalizeHTMLLang(locale))
+	lang := normalizeHTMLLang(locale)
+	// Top-level browser tabs opened on the plugin root URL get a slim chromeless frame shell served
+	// on this same plugin origin: address bar stays http://<id>.ihub.localhost:<port>/ and inner
+	// plugin HTML runs inside a real <iframe> (Sec-Fetch-Dest: iframe + embed=1 skips the shell).
+	if (sub == "" || sub == "index.html") && strings.HasSuffix(strings.ToLower(filePath), ".html") && wantsStandaloneShell(r) {
+		innerSrc := "/?embed=1"
+		if strings.HasPrefix(r.URL.Path, "/plugins/") {
+			innerSrc = "/plugins/" + id + "/panel/?embed=1"
+		}
+		pluginTitle := id
+		for _, info := range deps.Plugins.List(locale, requestBaseURL(r)) {
+			if info.ID == id {
+				pluginTitle = info.Name
+				break
+			}
+		}
+		appBrand := strings.TrimSpace(cfg.AppName)
+		if appBrand == "" {
+			appBrand = "ihub"
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Language", lang)
+		_, _ = w.Write(standaloneShellHTML(lang, cfg.Wall.Theme, innerSrc, pluginTitle+" · "+appBrand))
+		return
+	}
+	servePluginPanelFile(w, r, filePath, normalizeHTMLLang(locale), cfg.Wall.Theme)
 }
 
 func isolatedOriginGuard(paths config.Paths, next http.Handler) http.Handler {
@@ -1153,7 +1178,7 @@ func extractPluginSubdomain(hostHeader string) (string, bool) {
 	if idx := strings.LastIndex(host, ":"); idx > 0 {
 		host = host[:idx]
 	}
-	const suffix = ".plugins.localhost"
+	const suffix = ".ihub.localhost"
 	if !strings.HasSuffix(host, suffix) {
 		return "", false
 	}

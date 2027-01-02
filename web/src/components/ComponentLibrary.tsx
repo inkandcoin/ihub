@@ -37,9 +37,11 @@ export interface ComponentLibraryProps {
   customizePanel?: ReactNode
   /** Rendered inside the unified App sidebar instead of a standalone card */
   inSidebar?: boolean
+  /** Edit-mode actions pinned to the bottom of the drawer (refresh / done) */
+  footer?: ReactNode
 }
 
-export default function ComponentLibrary({ items, onAdd, customizePanel, inSidebar = false }: ComponentLibraryProps) {
+export default function ComponentLibrary({ items, onAdd, customizePanel, inSidebar = false, footer }: ComponentLibraryProps) {
   const { t } = useI18n()
   const [tab, setTab] = useState<'library' | 'customize'>('library')
   const [query, setQuery] = useState('')
@@ -207,6 +209,7 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
           </footer>
         </>
       )}
+      {footer && <footer className="shrink-0 border-t border-[var(--ink-line)] p-2.5">{footer}</footer>}
     </aside>
   )
 }

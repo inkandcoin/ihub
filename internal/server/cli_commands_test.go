@@ -107,7 +107,7 @@ func TestCommandsCatalogAndRunEndpoints(t *testing.T) {
 	}
 
 	// Cross-origin / plugin subdomain Origin with valid token is still rejected (403).
-	recBadOrigin := post(`{"command":"hello","argv":["Bob"]}`, tok, map[string]string{"Origin": "http://hello-world.plugins.localhost"})
+	recBadOrigin := post(`{"command":"hello","argv":["Bob"]}`, tok, map[string]string{"Origin": "http://hello-world.ihub.localhost"})
 	if recBadOrigin.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for plugin subdomain Origin, got %d", recBadOrigin.Code)
 	}

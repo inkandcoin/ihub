@@ -19,10 +19,7 @@ import { BrandMark } from './components/icons/BrandMark'
 import { Icon } from './components/icons/Icon'
 import { ToolIcon } from './components/icons/ToolIcon'
 
-const CardsPanel = lazy(() => import('./components/CardsPanel'))
 const ClipboardPanel = lazy(() => import('./components/ClipboardPanel'))
-const Rss = lazy(() => import('./components/Rss'))
-const Vitals = lazy(() => import('./components/Vitals'))
 const Dashboard = lazy(() => import('./components/Dashboard'))
 const Settings = lazy(() => import('./components/Settings'))
 import {
@@ -44,6 +41,8 @@ import {
   type WallRegion,
 } from './panelPrefs'
 import { useI18n } from './i18n'
+import { buildThemeMessage } from './themeBridge'
+import { apiUrl } from './backendUrl'
 import { moveRegionToPage } from './wallGroups'
 
 type ViewMode = 'launcher' | 'workbench' | 'settings'
@@ -57,6 +56,23 @@ function initialViewMode(): ViewMode {
 }
 
 type SettingsTabId = 'general' | 'plugins' | 'capsules' | 'system'
+
+/** Canonical URL for a workbench / settings view (null = leave launcher URL alone). */
+function urlForState(viewMode: ViewMode, toolId: string, settingsTab: SettingsTabId): string | null {
+  if (viewMode === 'launcher') return null
+  if (viewMode === 'settings') {
+    return settingsTab === 'general' ? '/?view=settings' : `/?view=settings&tab=${encodeURIComponent(settingsTab)}`
+  }
+  return toolId === 'dashboard' ? '/' : `/?tool=${encodeURIComponent(toolId)}`
+}
+
+/** Restore view/tool/tab state from the browser URL (used by popstate for Back/Forward). */
+function stateFromUrl(): { viewMode: ViewMode; toolId: string; settingsTab: SettingsTabId } {
+  const params = new URLSearchParams(window.location.search)
+  const view = params.get('view')
+  const viewMode: ViewMode = view === 'settings' ? 'settings' : view === 'launcher' ? 'launcher' : 'workbench'
+  return { viewMode, toolId: params.get('tool') || 'dashboard', settingsTab: initialSettingsTab() }
+}
 function initialSettingsTab(): SettingsTabId {
   if (typeof window === 'undefined') return 'general'
   const t = new URLSearchParams(window.location.search).get('tab')
@@ -75,6 +91,7 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('tool') || 'dashboard'
   })
   const panelIframeRef = useRef<HTMLIFrameElement>(null)
+  const [panelFrameLayout, setPanelFrameLayout] = useState<{ mode: 'flow' | 'app'; height?: number; bg?: string } | null>(null)
   const [launcherSubTool, setLauncherSubTool] = useState<string | null>(null)
   const [nativeLauncherPinned, setNativeLauncherPinned] = useState(false)
   const [webLauncherOpen, setWebLauncherOpen] = useState(false)
@@ -238,15 +255,50 @@ export default function App() {
 
   // Keep isolated plugin iframe panels in sync with the workbench's light/dark theme.
   const postPanelTheme = useCallback(() => {
-    panelIframeRef.current?.contentWindow?.postMessage(
-      { type: 'ihub:theme', theme: prefs.theme },
-      '*',
-    )
-  }, [prefs.theme])
+    const msg = buildThemeMessage(prefs.theme, prefs.skin)
+    const frame = panelIframeRef.current
+    if (!frame?.contentWindow) return
+    let origin = '*'
+    try {
+      if (frame.src) origin = new URL(frame.src, window.location.origin).origin
+    } catch {
+      /* fallback to '*' */
+    }
+    frame.contentWindow.postMessage(msg, origin)
+  }, [prefs.theme, prefs.skin])
 
   useEffect(() => {
+    setPanelFrameLayout(null)
     postPanelTheme()
-  }, [postPanelTheme, activeToolId])
+  }, [postPanelTheme, activeToolId, viewMode])
+
+  // Panels can request a fresh theme on boot via `ihub:theme-ready` or report layout for outer scroll.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frame = panelIframeRef.current
+      if (!frame?.contentWindow || event.source !== frame.contentWindow) return
+      const data = event.data as { type?: string; mode?: string; height?: number; bg?: string } | null
+      if (!data) return
+      if (data.type === 'ihub:theme-ready') {
+        postPanelTheme()
+        try {
+          frame.contentWindow?.postMessage({ type: 'ihub:measure' }, new URL(frame.src, window.location.origin).origin)
+        } catch {
+          /* ignore */
+        }
+      } else if (data.type === 'ihub:panel-layout') {
+        if (data.mode === 'app') {
+          setPanelFrameLayout({ mode: 'app' })
+        } else if (data.mode === 'flow' && typeof data.height === 'number' && Number.isFinite(data.height) && data.height >= 160 && data.height <= 200000) {
+          const h = Math.ceil(data.height)
+          const bg = typeof data.bg === 'string' ? data.bg : undefined
+          setPanelFrameLayout((prev) => (prev && prev.mode === 'flow' && prev.height === h && prev.bg === bg ? prev : { mode: 'flow', height: h, bg }))
+        }
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [postPanelTheme])
 
   const openWebLauncher = useCallback(() => {
     setLauncherNonce((n) => n + 1)
@@ -305,6 +357,32 @@ export default function App() {
     },
     [recentTools],
   )
+
+  // Keep the browser URL in sync with the active view (?tool=<id>, /?view=settings...).
+  // popstate restores state and the URL already matches afterwards, so Back never re-pushes.
+  const firstUrlSyncRef = useRef(true)
+  useEffect(() => {
+    const next = urlForState(viewMode, activeToolId, settingsTab)
+    if (!next) return
+    const current = `${window.location.pathname}${window.location.search}`
+    if (current !== next) {
+      if (firstUrlSyncRef.current) window.history.replaceState(window.history.state, '', next)
+      else window.history.pushState(null, '', next)
+    }
+    firstUrlSyncRef.current = false
+  }, [viewMode, activeToolId, settingsTab])
+
+  useEffect(() => {
+    const onPop = () => {
+      const s = stateFromUrl()
+      setViewMode(s.viewMode)
+      setActiveToolId(s.toolId)
+      setSettingsTab(s.settingsTab)
+      setWebLauncherOpen(false)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
 
   const handleToggleFavorite = useCallback(
     (toolId: string) => {
@@ -401,9 +479,80 @@ export default function App() {
   const activeTool = tools.find((item) => item.id === activeToolId)
 
   const isWallTool = viewMode === 'workbench' && activeToolId === 'dashboard'
+
+  // Browser tab title follows current tool so multiple open tabs are distinguishable.
+  useEffect(() => {
+    const base = appName || 'ihub'
+    if (isWallTool) {
+      document.title = base
+    } else if (viewMode === 'settings') {
+      document.title = `${lang === 'zh-CN' ? '设置' : 'Settings'} · ${base}`
+    } else if (activeTool?.name) {
+      document.title = `${activeTool.name} · ${base}`
+    } else {
+      document.title = base
+    }
+  }, [isWallTool, viewMode, activeTool, lang, appName])
+
+  const openActiveToolStandalone = useCallback(() => {
+    const panel = activeTool?.panel
+    if (!panel) return
+    const resolved = apiUrl(panel)
+    const href = resolved.startsWith('http') ? resolved : `${window.location.origin}${resolved}`
+    void api.openExternalUrl(href).catch(() => {})
+  }, [activeTool])
   const isDashboardEditing = isWallTool && editMode
   // Completely hide the sidebar (no icon rail); editing the wall always opens it into the edit drawer.
   const effectiveSidebarCollapsed = sidebarCollapsed && !isDashboardEditing
+  const isPluginCanvasView =
+    viewMode === 'workbench' && (activeToolId === 'clipboard' || Boolean(activeTool?.panel))
+
+  const webLauncherOverlay = webLauncherOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-black/40 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !webLauncherPinned) closeWebLauncher()
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('app.launcher')}
+            className="w-full max-w-[680px] h-[540px] max-h-[76vh] rounded-xl border shadow-2xl overflow-hidden flex flex-col"
+            style={{
+              background: 'var(--ink-0)',
+              borderColor: webLauncherPinned ? 'var(--ink-accent)' : 'var(--ink-line-strong, var(--ink-line))',
+            }}
+          >
+            <Launcher
+              builtinTools={builtinTools}
+              onSelectTool={(id) => {
+                closeWebLauncher()
+                handleSelectTool(id)
+              }}
+              onClose={closeWebLauncher}
+              isPinned={webLauncherPinned}
+              onTogglePin={() => setWebLauncherPinned((p) => !p)}
+              resetNonce={launcherNonce}
+              apiError={apiError}
+              hotkey={hotkey}
+              onEditHotkey={() => {
+                closeWebLauncher()
+                setViewMode('settings')
+              }}
+              onOpenSettings={() => {
+                closeWebLauncher()
+                setViewMode('settings')
+              }}
+              theme={prefs.theme}
+              onToggleTheme={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+              favoriteTools={favoriteTools}
+              recentTools={recentTools}
+              onToggleFavorite={handleToggleFavorite}
+            />
+          </div>
+        </div>
+  ) : null
 
   if (viewMode === 'launcher') {
     const isNativeLauncher = new URLSearchParams(window.location.search).get('view') === 'launcher'
@@ -490,6 +639,26 @@ export default function App() {
     )
   }
 
+  if (viewMode === 'settings') {
+    return (
+      <div className="h-screen w-screen overflow-hidden" style={{ background: 'var(--ink-1)', color: 'var(--ink-text)' }}>
+        <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
+          <Settings
+            onBack={() => setViewMode('workbench')}
+            initialTab={settingsTab}
+            onTabChange={setSettingsTab}
+          />
+        </Suspense>
+        {webLauncherOverlay}
+        <DialogHost />
+      </div>
+    )
+  }
+
+  const isIframePanelView = isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
+  const panelFlowMode = isIframePanelView && panelFrameLayout?.mode !== 'app'
+  const panelFlowHeight = panelFlowMode ? (panelFrameLayout?.height ?? Math.max(720, Math.round(window.innerHeight * 0.92))) : undefined
+
   return (
     <div
       className={`ui-shell${effectiveSidebarCollapsed ? ' ui-shell--collapsed-sidebar' : ''}`}
@@ -497,7 +666,72 @@ export default function App() {
       style={{ background: 'var(--ink-0)', color: 'var(--ink-text)', height: '100vh' }}
     >
       {/* Unified sidebar: navigation normally, or Component Library + Customize drawer when editing the wall. */}
-      {!effectiveSidebarCollapsed && (
+      {effectiveSidebarCollapsed ? (
+        <aside className="ui-sidebar ui-sidebar--rail" aria-label={t('app.navMain')}>
+          <div className="ui-rail">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              className="ui-rail__logo"
+              title={t('app.expandSidebarTooltip')}
+              aria-label={t('app.expandSidebar')}
+            >
+              <span className="ui-rail__logo-brand">
+                <BrandMark className="ui-sidebar__mark" />
+              </span>
+              <span className="ui-rail__logo-expand" aria-hidden="true">
+                <Icon name="sidebar" size={18} />
+              </span>
+            </button>
+            <div className="ui-rail__group">
+              <button
+                type="button"
+                onClick={openWebLauncher}
+                className="ui-rail__btn"
+                title={t('app.launcherTooltip')}
+                aria-label={t('app.launcher')}
+              >
+                <Icon name="search" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectTool('dashboard')}
+                className="ui-rail__btn"
+                aria-current={isWallTool ? 'page' : undefined}
+                title={t('app.desktopTooltip')}
+                aria-label={t('app.desktop')}
+              >
+                <ToolIcon icon="dashboard" fallback="home" size={18} />
+              </button>
+              <button
+                type="button"
+                data-edit-trigger
+                onClick={() => {
+                  handleSelectTool('dashboard')
+                  setCustomizeOpen(false)
+                  setEditMode(true)
+                }}
+                className="ui-rail__btn"
+                title={t('dashboard.editTooltip')}
+                aria-label={t('dashboard.edit')}
+              >
+                <Icon name="edit" size={16} />
+              </button>
+            </div>
+            <div className="ui-rail__bottom">
+              <button
+                type="button"
+                onClick={() => setViewMode('settings')}
+                className="ui-rail__btn"
+                title={t('app.settingsTooltip')}
+                aria-label={t('app.settings')}
+              >
+                <Icon name="settings" size={18} />
+              </button>
+            </div>
+          </div>
+        </aside>
+      ) : (
         <aside
           className="ui-sidebar"
           data-edit-sidebar={isDashboardEditing ? '1' : undefined}
@@ -544,7 +778,6 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setViewMode('settings')}
-                    aria-current={viewMode === 'settings' ? 'page' : undefined}
                     className="ui-nav__item"
                     title={t('app.settingsTooltip')}
                   >
@@ -555,16 +788,32 @@ export default function App() {
                 </div>
 
                 <div className="border-t border-[var(--ink-line)] pt-2 space-y-0.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTool('dashboard')}
-                    aria-current={isWallTool ? 'page' : undefined}
-                    className="ui-nav__item"
-                    title={t('app.desktopTooltip')}
-                  >
-                    <ToolIcon icon="dashboard" fallback="home" size={16} />
-                    <span className="ui-nav__label">{t('app.desktop')}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTool('dashboard')}
+                      aria-current={isWallTool ? 'page' : undefined}
+                      className="ui-nav__item flex-1 min-w-0"
+                      title={t('app.desktopTooltip')}
+                    >
+                      <ToolIcon icon="dashboard" fallback="home" size={16} />
+                      <span className="ui-nav__label">{t('app.desktop')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-edit-trigger
+                      onClick={() => {
+                        handleSelectTool('dashboard')
+                        setCustomizeOpen(false)
+                        setEditMode(true)
+                      }}
+                      className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7 shrink-0 text-[var(--ink-text-3)] hover:text-[var(--ink-text)]"
+                      title={t('dashboard.editTooltip')}
+                      aria-label={t('dashboard.edit')}
+                    >
+                      <Icon name="edit" size={14} />
+                    </button>
+                  </div>
                 </div>
 
                 <nav className="pt-1" aria-label={t('app.tools')}>
@@ -601,18 +850,29 @@ export default function App() {
                 <span className="ui-mono truncate" title={`${t('app.hotkeyTooltip') || ''}`}>
                   {formatHotkey(hotkey)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
-                    setLang(next)
-                    void settingsApi.set('ui_language', next)
-                  }}
-                  className="ui-btn ui-btn--ghost text-[11px] px-1.5 py-0.5 shrink-0"
-                  title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
-                >
-                  {lang === 'zh-CN' ? 'EN' : '中文'}
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+                    className="ui-btn ui-btn--ghost ui-btn--icon h-6 w-6"
+                    title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
+                    aria-label={t('app.toggleTheme')}
+                  >
+                    <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
+                      setLang(next)
+                      void settingsApi.set('ui_language', next)
+                    }}
+                    className="ui-btn ui-btn--ghost text-[11px] px-1.5 py-0.5 shrink-0"
+                    title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
+                  >
+                    {lang === 'zh-CN' ? 'EN' : '中文'}
+                  </button>
+                </div>
               </div>
             </>
           )}
@@ -624,7 +884,10 @@ export default function App() {
         className="ui-main"
         data-wall-page={effectiveSidebarCollapsed && isWallTool ? '' : undefined}
         data-wall-tool={isWallTool ? '' : undefined}
+        data-sidebar-collapsed={effectiveSidebarCollapsed ? '' : undefined}
+        data-plugin-canvas={isPluginCanvasView ? '' : undefined}
       >
+        {!isPluginCanvasView && !isWallTool && (
         <header className="ui-pagehead">
           {effectiveSidebarCollapsed && (
             <>
@@ -643,34 +906,22 @@ export default function App() {
               </span>
             </>
           )}
-          {isWallTool ? (
-            <div className="ui-pagehead__wall" data-pagehead-meta />
-          ) : (
-            <h1 className="ui-pagehead__title">
-              {viewMode === 'settings' ? (
-                <>
-                  <Icon name="settings" size={16} className="ui-pagehead__icon" />
-                  <span>{lang === 'zh-CN' ? '设置' : 'Settings'}</span>
-                </>
-              ) : (
-                <>
-                  <ToolIcon icon={activeTool?.icon ?? 'plugin'} fallback="plugin" size={16} className="ui-pagehead__icon" />
-                  <span>{activeTool?.name ?? activeToolId}</span>
-                </>
-              )}
-            </h1>
-          )}
+          <span className="ui-pagehead__toolcrumb">
+            <ToolIcon icon={activeTool?.icon ?? 'plugin'} fallback="plugin" size={14} />
+            <span>{activeTool?.name ?? activeToolId}</span>
+          </span>
           <div className="ui-pagehead__actions">
-            {isWallTool && <div className="ui-pagehead__wall-actions" data-pagehead-actions />}
-            <button
-              type="button"
-              onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
-              className="ui-btn ui-btn--ghost ui-btn--icon"
-              title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
-              aria-label={t('app.toggleTheme')}
-            >
-              <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={15} />
-            </button>
+            {!isWallTool && activeTool?.panel && (
+              <button
+                type="button"
+                onClick={openActiveToolStandalone}
+                className="ui-btn ui-btn--ghost ui-btn--icon"
+                title={t('app.openStandalone')}
+                aria-label={t('app.openStandalone')}
+              >
+                <Icon name="arrowUpRight" size={15} />
+              </button>
+            )}
             <button
               type="button"
               onClick={openWebLauncher}
@@ -682,6 +933,8 @@ export default function App() {
             </button>
           </div>
         </header>
+        )}
+
 
         {isWallTool ? (
           <section className="tool-page" data-tool-page="dashboard">
@@ -697,37 +950,42 @@ export default function App() {
             </Suspense>
           </section>
         ) : (
-          <div className={`flex-1 min-h-0 ${activeTool?.panel && activeToolId !== 'services' && activeToolId !== 'links' && activeToolId !== 'rss' && activeToolId !== 'vitals' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto [scrollbar-gutter:stable] relative'}`}>
+          <div
+            className={
+              !isIframePanelView
+                ? 'ui-plugin-stage'
+                : panelFlowMode
+                  ? 'ui-plugin-stage ui-plugin-stage--flow'
+                  : 'ui-plugin-stage ui-plugin-stage--app'
+            }
+            style={isIframePanelView && panelFrameLayout?.bg ? { background: panelFrameLayout.bg } : undefined}
+          >
             <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
-              {viewMode === 'settings' ? (
-                <Settings onBack={() => setViewMode('workbench')} initialTab={settingsTab} />
-              ) : activeToolId === 'clipboard' ? (
-                <ClipboardPanel />
-              ) : activeToolId === 'services' ? (
-                <section className="workbench-panel">
-                  <CardsPanel kind="services" />
-                </section>
-              ) : activeToolId === 'links' ? (
-                <section className="workbench-panel">
-                  <CardsPanel kind="links" />
-                </section>
-              ) : activeToolId === 'rss' ? (
-                <section className="workbench-panel">
-                  <Rss />
-                </section>
-              ) : activeToolId === 'vitals' ? (
-                <section className="workbench-panel">
-                  <Vitals />
-                </section>
+              {activeToolId === 'clipboard' ? (
+                <div className="ui-plugin-canvas">
+                  <ClipboardPanel />
+                </div>
               ) : activeTool?.panel ? (
-                <iframe
-                  key={activeTool.id}
-                  ref={panelIframeRef}
-                  src={activeTool.panel}
-                  title={activeTool.name}
-                  onLoad={postPanelTheme}
-                  className="tool-panel-frame"
-                />
+                <div className={panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}>
+                  <iframe
+                    key={activeTool.id}
+                    ref={panelIframeRef}
+                    src={activeTool.panel ?? ''}
+                    title={activeTool.name}
+                    onLoad={(e) => {
+                      postPanelTheme()
+                      try {
+                        const frameSrc = e.currentTarget.src
+                        const origin = new URL(frameSrc, window.location.origin).origin
+                        panelIframeRef.current?.contentWindow?.postMessage({ type: 'ihub:measure' }, origin)
+                      } catch {
+                        /* ignore */
+                      }
+                    }}
+                    className="tool-panel-frame"
+                    style={panelFlowHeight ? { height: `${panelFlowHeight}px`, flex: 'none' } : undefined}
+                  />
+                </div>
               ) : (
                 <div className="p-8 text-sm" style={{ color: 'var(--ink-text-2)' }}>
                   {activeTool ? `${activeTool.name}: ${activeTool.description}` : ''}
@@ -738,53 +996,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Web launcher: floating modal over the live workbench so the wall and plugin iframes stay mounted. */}
-      {webLauncherOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-black/40 backdrop-blur-[2px]"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !webLauncherPinned) closeWebLauncher()
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('app.launcher')}
-            className="w-full max-w-[680px] h-[540px] max-h-[76vh] rounded-xl border shadow-2xl overflow-hidden flex flex-col"
-            style={{
-              background: 'var(--ink-0)',
-              borderColor: webLauncherPinned ? 'var(--ink-accent)' : 'var(--ink-line-strong, var(--ink-line))',
-            }}
-          >
-            <Launcher
-              builtinTools={builtinTools}
-              onSelectTool={(id) => {
-                closeWebLauncher()
-                handleSelectTool(id)
-              }}
-              onClose={closeWebLauncher}
-              isPinned={webLauncherPinned}
-              onTogglePin={() => setWebLauncherPinned((p) => !p)}
-              resetNonce={launcherNonce}
-              apiError={apiError}
-              hotkey={hotkey}
-              onEditHotkey={() => {
-                closeWebLauncher()
-                setViewMode('settings')
-              }}
-              onOpenSettings={() => {
-                closeWebLauncher()
-                setViewMode('settings')
-              }}
-              theme={prefs.theme}
-              onToggleTheme={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
-              favoriteTools={favoriteTools}
-              recentTools={recentTools}
-              onToggleFavorite={handleToggleFavorite}
-            />
-          </div>
-        </div>
-      )}
+      {webLauncherOverlay}
 
       <DialogHost />
     </div>

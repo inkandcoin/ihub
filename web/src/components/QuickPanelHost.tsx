@@ -9,6 +9,7 @@ import {
   type StagePayload,
 } from '../quickPanelBridge'
 import { useI18n } from '../i18n'
+import { buildThemeMessage } from '../themeBridge'
 import { Icon } from './icons/Icon'
 import { ToolIcon } from './icons/ToolIcon'
 
@@ -78,8 +79,12 @@ export default function QuickPanelHost({
     frameRef.current?.contentWindow?.postMessage(msg, frameOrigin)
   }, [frameOrigin])
 
+  const postTheme = useCallback(() => {
+    postToFrame(buildThemeMessage(theme))
+  }, [theme, postToFrame])
+
   const sendInit = useCallback(() => {
-    postToFrame({ type: 'ihub:theme', theme })
+    postTheme()
     postToFrame({
       type: 'ihub:init',
       theme,
@@ -89,7 +94,7 @@ export default function QuickPanelHost({
     if (payloadRef.current) {
       postToFrame({ type: 'ihub:query-change', ...payloadRef.current })
     }
-  }, [theme, view.initialQuery, postToFrame])
+  }, [theme, view.initialQuery, postToFrame, postTheme])
 
   const focusTimerRef = useRef<number | null>(null)
   const enterFocus = useCallback(() => {
@@ -175,6 +180,10 @@ export default function QuickPanelHost({
         enterFocus()
         return
       }
+      if (msg.action === 'theme-ready') {
+        postTheme()
+        return
+      }
       if (msg.action === 'back') {
         onBackRef.current()
         return
@@ -219,7 +228,7 @@ export default function QuickPanelHost({
       window.removeEventListener('message', onMessage)
       if (noticeTimer.current) window.clearTimeout(noticeTimer.current)
     }
-  }, [frameOrigin, postToFrame, enterFocus, onClose, openFullPanel, t])
+  }, [frameOrigin, postToFrame, enterFocus, postTheme, onClose, openFullPanel, t])
 
   // Overlay keyboard shortcuts only; in bare stage mode Launcher owns Esc / ⌘O.
   useEffect(() => {

@@ -794,6 +794,11 @@ export default function Launcher({
         setQuery(completeToken(query, item.name))
         return
       }
+      // Shift+Enter opens inside the sidebar workbench shell (explicit multi-tool shell escape hatch).
+      if (e.shiftKey && item?.type === 'builtin_tool') {
+        onSelectTool(item.tool.id, item.queryArg)
+        return
+      }
       if (parsedCommand?.ready && (!item || item.type === 'command')) {
         void runCommand(parsedCommand)
         return
@@ -1057,6 +1062,13 @@ export default function Launcher({
     openPanelInBrowser,
   ])
 
+  /** Open a tool's full page on its own clean panel_url (never the sidebar workbench). */
+  const openToolFullPage = useCallback((tool: BuiltinToolItem) => {
+    const panel = tool.panel || commands.find((c) => c.tool === tool.id)?.panel || ''
+    if (panel) openPanelInBrowser(panel)
+    else onSelectTool(tool.id)
+  }, [commands, openPanelInBrowser, onSelectTool])
+
   const executeItem = async (item: SearchItem) => {
     if (item.type === 'command') {
       // A command row is a door: fill in its arguments, or run it when the line is already complete
@@ -1072,7 +1084,7 @@ export default function Launcher({
       if (item.tool.quick_panel) {
         openStageForTool(item.tool)
       } else {
-        onSelectTool(item.tool.id, item.queryArg)
+        openToolFullPage(item.tool)
       }
     } else if (item.type === 'mac_app') {
       await desktopBridge.launchApp(item.app.path)

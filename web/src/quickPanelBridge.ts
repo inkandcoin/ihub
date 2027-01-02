@@ -21,7 +21,7 @@ export interface StagePayload {
 export type QuickPanelHostMessage =
   | { type: 'ihub:init'; theme: string; query: string; lang?: string }
   | { type: 'ihub:focus-input' }
-  | { type: 'ihub:theme'; theme: string }
+  | { type: 'ihub:theme'; theme: string; skin?: string; tokens?: Record<string, string> }
   | ({ type: 'ihub:query-change' } & StagePayload)
   | ({ type: 'ihub:command-submit' } & StagePayload)
   | { type: 'ihub:nav'; dir: 1 | -1 }
@@ -29,6 +29,7 @@ export type QuickPanelHostMessage =
 
 export type QuickPanelPluginMessage =
   | { action: 'ready' }
+  | { action: 'theme-ready' }
   | { action: 'back' }
   | { action: 'close' }
   | { action: 'open-full' }
@@ -78,6 +79,8 @@ export function parseQuickPanelMessage(data: unknown): QuickPanelPluginMessage |
   switch (rec.type) {
     case 'ihub:ready':
       return { action: 'ready' }
+    case 'ihub:theme-ready':
+      return { action: 'theme-ready' }
     case 'ihub:back':
       return { action: 'back' }
     case 'ihub:close':

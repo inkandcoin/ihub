@@ -14,6 +14,7 @@
     "./rss"
   ],
   "transport": "auto",
+  "panel": "panel",
   "cache_ttl_seconds": 120,
   "idle_timeout_seconds": 120,
   "api_prefixes": [

@@ -1,0 +1,801 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vitals</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f8; --panel: #ffffff; --card: #f8fafc; --block: #eef2f6;
+    --line: #dfe4ea; --line-soft: #edf0f4;
+    --text: #14181d; --text-2: #3c4652; --dim: #64707d;
+    --accent: #0b74c4; --accent-soft: rgba(11, 116, 196, 0.12);
+    --ok: #15803d; --warn: #a16207; --danger: #b91c1c;
+    --danger-bg: rgba(185, 28, 28, 0.09);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --radius: 12px;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0d10; --panel: #12161b; --card: #171c22; --block: #1d242d;
+    --line: #262e37; --line-soft: #1e252d;
+    --text: #e7eaee; --text-2: #c3ccd6; --dim: #93a0ad;
+    --accent: #7cc4ff; --accent-soft: rgba(124, 196, 255, 0.14);
+    --ok: #4ade80; --warn: #fbbf24; --danger: #f87171;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      color-scheme: dark;
+      --bg: #0b0d10; --panel: #12161b; --card: #171c22; --block: #1d242d;
+      --line: #262e37; --line-soft: #1e252d;
+      --text: #e7eaee; --text-2: #c3ccd6; --dim: #93a0ad;
+      --accent: #7cc4ff; --accent-soft: rgba(124, 196, 255, 0.14);
+      --ok: #4ade80; --warn: #fbbf24; --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.12);
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; padding: 16px 16px 32px; background: var(--bg); color: var(--text);
+    font: 13px/1.5 system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+  }
+  button, input {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px;
+  }
+  button { cursor: pointer; transition: border-color .12s, background .12s, opacity .12s; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  :root[data-theme="dark"] button.primary { color: #071018; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) button.primary { color: #071018; }
+  }
+  button.danger { color: var(--danger); }
+  button.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  button.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  button.sm { padding: 3px 8px; font-size: 12px; border-radius: 6px; }
+  input { width: 100%; }
+  input[type="checkbox"] { width: auto; }
+  input.mono { font-family: var(--mono); font-size: 12px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .title-wrap { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h1 { font-size: 17px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .muted { color: var(--dim); font-size: 12px; }
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .banner { padding: 9px 12px; margin-bottom: 12px; font-size: 12.5px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+  .banner.error { border-color: color-mix(in srgb, var(--danger) 50%, var(--line)); background: var(--danger-bg); }
+  .banner.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .center-state { padding: 40px 20px; text-align: center; }
+
+  #settings { padding: 14px 16px; margin-bottom: 12px; }
+  .form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 860px) { .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 480px) { .form-grid { grid-template-columns: 1fr; } }
+  .field label { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 4px; }
+  .settings-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+  .check { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 620px) { .grid { grid-template-columns: 1fr; } }
+  .metric { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .metric-title { font-size: 12px; font-weight: 600; letter-spacing: .03em; color: var(--dim); text-transform: uppercase; }
+  .metric-summary { font-size: 12px; font-weight: 600; color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .blocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .block { background: var(--block); border-radius: 7px; padding: 4px 7px; min-width: 0; }
+  .block .l { font-size: 10px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .block .v { font-size: 12.5px; font-weight: 600; font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 6px; border-radius: 999px; background: var(--block); overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); border-radius: 999px; }
+  .spark { color: var(--accent); width: 100%; display: block; }
+  .details { font-size: 11px; color: var(--dim); display: flex; flex-direction: column; gap: 1px; }
+  .details div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .section { padding: 14px 16px; margin-bottom: 12px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .filter-input { width: 240px; max-width: 100%; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
+  th { font-weight: 500; color: var(--dim); border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; white-space: nowrap; }
+  td { border-bottom: 1px solid var(--line-soft); padding: 7px 10px 7px 0; vertical-align: middle; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .pname { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .cmd { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .right { text-align: right; }
+  .row-btns { display: inline-flex; gap: 6px; justify-content: flex-end; }
+  .badge { display: inline-block; border-radius: 6px; background: var(--block); color: var(--dim); padding: 2px 7px; font-size: 11px; }
+  .empty { color: var(--dim); font-size: 12.5px; padding: 6px 0; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, .45);
+    display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50;
+  }
+  .modal { max-width: 440px; width: 100%; padding: 18px; box-shadow: 0 16px 48px rgba(0, 0, 0, .28); }
+  .modal h3 { margin: 0 0 10px; font-size: 15px; }
+  .modal p { margin: 0 0 16px; color: var(--text-2); word-break: break-word; }
+  .modal .actions { justify-content: flex-end; }
+</style>
+<style id="ihub-skin-tokens">
+:root, :root[data-theme="dark"] {
+  --bg: var(--ink-1, #1a1b1e);
+  --line: var(--ink-line, #2d3139);
+  --text: var(--ink-text, #f6f3ec);
+  --accent: var(--ink-accent, #9bb6cc);
+  --accent-soft: var(--ink-accent-quiet, #182430);
+  --panel: var(--ink-2, #1f2126);
+  --card: var(--ink-2, #1f2126);
+  --block: var(--ink-3, #25282e);
+  --line-soft: var(--ink-line, #2d3139);
+  --text-2: var(--ink-text-2, #b8b5ad);
+  --dim: var(--ink-text-3, #a19f98);
+  --ok: var(--ink-ok-text, #5fd8a4);
+  --warn: var(--ink-warn-text, #eec25c);
+  --danger: var(--ink-danger-text, #f58a93);
+}
+:root[data-theme="light"] {
+  --bg: var(--ink-1, #f6f3ec);
+  --line: var(--ink-line, #dfd9cc);
+  --text: var(--ink-text, #1a1b1e);
+  --accent: var(--ink-accent, #1c3b57);
+  --accent-soft: var(--ink-accent-quiet, #e5edf3);
+  --panel: var(--ink-2, #fcfbf8);
+  --card: var(--ink-2, #fcfbf8);
+  --block: var(--ink-3, #efebe2);
+  --line-soft: var(--ink-line, #dfd9cc);
+  --text-2: var(--ink-text-2, #4e5158);
+  --dim: var(--ink-text-3, #575a62);
+  --ok: var(--ink-ok-text, #15803d);
+  --warn: var(--ink-warn-text, #a16207);
+  --danger: var(--ink-danger-text, #b91c1c);
+}
+button.primary { background: var(--ink-accent-strong, #264e73) !important; border-color: var(--ink-accent-strong, #264e73) !important; color: var(--ink-accent-on, #fff) !important; }
+button.primary:hover { background: var(--ink-accent-solid, #1c3b57) !important; border-color: var(--ink-accent-solid, #1c3b57) !important; filter: none !important; }
+html { background: var(--bg); }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-wrap">
+    <h1 id="title">Vitals</h1>
+    <span class="muted" id="statusText"></span>
+  </div>
+  <div class="actions">
+    <button type="button" id="btnPause" class="sm"></button>
+    <button type="button" id="btnSettings" class="sm"></button>
+    <button type="button" id="btnRefresh" class="sm"></button>
+  </div>
+</header>
+
+<div class="muted" id="refreshNote" style="margin:-4px 0 12px"></div>
+<div id="banner" class="banner" hidden></div>
+<div id="note" class="banner info" hidden></div>
+
+<section id="settings" class="box" hidden>
+  <div class="form-grid">
+    <div class="field"><label for="f-interval" id="lbl-interval"></label><input id="f-interval" class="mono" type="number" min="1" max="60"></div>
+    <div class="field"><label for="f-disk" id="lbl-disk"></label><input id="f-disk" class="mono" type="text" spellcheck="false"></div>
+    <div class="field"><label for="f-iface" id="lbl-iface"></label><input id="f-iface" class="mono" type="text" spellcheck="false"></div>
+    <div class="field"><label for="f-processes" id="lbl-processes"></label><input id="f-processes" class="mono" type="number" min="1" max="12"></div>
+  </div>
+  <div class="settings-foot">
+    <label class="check"><input id="f-docker" type="checkbox"><span id="lbl-docker"></span></label>
+    <button type="button" id="btnSave" class="primary sm"></button>
+  </div>
+</section>
+
+<div id="stateBox" class="box center-state" hidden></div>
+<div id="content">
+  <div id="unsupported" class="box center-state" hidden></div>
+  <div id="dash">
+    <div id="cards" class="grid"></div>
+
+    <section class="box section" id="portsSection">
+      <div class="section-head">
+        <h2 id="portsTitle"></h2>
+        <input id="portFilter" class="filter-input mono" type="text" spellcheck="false">
+      </div>
+      <div id="portsBody"></div>
+    </section>
+
+    <section class="box section" id="procsSection">
+      <div class="section-head"><h2 id="procsTitle"></h2></div>
+      <div id="procsBody"></div>
+    </section>
+  </div>
+</div>
+
+<div id="modal" class="modal-backdrop" hidden>
+  <div class="modal box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h3 id="modalTitle"></h3>
+    <p id="modalMsg"></p>
+    <div class="actions">
+      <button type="button" id="modalCancel" class="sm"></button>
+      <button type="button" id="modalOk" class="danger-solid sm"></button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+const MAX_HISTORY = 40;
+const METRIC_ORDER = ['cpu', 'memory', 'disk', 'network', 'battery', 'system', 'docker'];
+const DEFAULT_CONFIG = { interval: 3, disk_path: '/', iface: '', docker: true, processes: 5 };
+
+const STRINGS = {
+  en: {
+    title: 'Vitals',
+    loading: 'Reading machine vitals…',
+    unsupported: 'System vitals are not supported on this machine (macOS only).',
+    refresh: 'Refresh',
+    pause: 'Pause',
+    resume: 'Resume',
+    paused: 'Paused',
+    live: 'Auto-refresh every {s}s · last update {time}',
+    liveNoSample: 'Auto-refresh every {s}s',
+    pausedNote: 'Auto-refresh paused · interval {s}s',
+    refreshNote: 'Metrics refresh automatically; protected system processes and the ihub port cannot be terminated here.',
+    settings: 'Settings',
+    save: 'Save',
+    saving: 'Saving…',
+    saved: 'Settings saved',
+    intervalLabel: 'Poll interval (s)',
+    diskLabel: 'Disk mount',
+    ifaceLabel: 'Network interface',
+    processesLabel: 'Top processes',
+    dockerLabel: 'Count Docker containers',
+    portsTitle: 'Listening TCP ports ({count})',
+    portsFilter: 'Filter by port, process, or PID…',
+    portsEmpty: 'No matching listening ports.',
+    topProcessesTitle: 'Top processes by CPU',
+    procsEmpty: 'No processes to show.',
+    protected: 'Protected',
+    stop: 'Stop',
+    forceKill: 'Force',
+    confirmTitleStop: 'Stop process',
+    confirmTitleForce: 'Force kill process',
+    confirmStop: 'Send SIGTERM to {name} (PID {pid})?',
+    confirmForce: 'Force kill (SIGKILL) {name} (PID {pid})? Unsaved data may be lost.',
+    cancel: 'Cancel',
+    killedNote: 'Sent {signal} to PID {pid}',
+    colPort: 'Port', colProcess: 'Process', colPid: 'PID', colAddress: 'Address', colAction: 'Control', colCpu: 'CPU', colMem: 'Memory', colCommand: 'Command',
+    metric: { cpu: 'CPU', memory: 'Memory', disk: 'Disk', network: 'Network', battery: 'Battery', system: 'System', docker: 'Docker' },
+    batteryHealth: 'Health {percent}%',
+    batteryRemaining: '{time} remaining',
+    dockerPaused: 'Paused',
+    retry: 'Retry',
+  },
+  'zh-CN': {
+    title: '本机体检',
+    loading: '正在读取本机状态…',
+    unsupported: '当前机器不支持系统指标采样（仅支持 macOS）。',
+    refresh: '刷新',
+    pause: '暂停',
+    resume: '继续',
+    paused: '已暂停',
+    live: '每 {s} 秒自动刷新 · 上次更新 {time}',
+    liveNoSample: '每 {s} 秒自动刷新',
+    pausedNote: '已暂停自动刷新 · 采样间隔 {s} 秒',
+    refreshNote: '指标自动刷新；系统关键进程与 ihub 端口受保护，无法在此结束。',
+    settings: '采样设置',
+    save: '保存',
+    saving: '保存中…',
+    saved: '设置已保存',
+    intervalLabel: '采样间隔（秒）',
+    diskLabel: '监视磁盘路径',
+    ifaceLabel: '指定网卡（留空自动）',
+    processesLabel: 'Top 进程数',
+    dockerLabel: '统计 Docker 容器',
+    portsTitle: '监听中的 TCP 端口（{count}）',
+    portsFilter: '按端口、进程名或 PID 筛选…',
+    portsEmpty: '没有匹配的监听端口。',
+    topProcessesTitle: '高 CPU 进程',
+    procsEmpty: '暂无进程数据。',
+    protected: '受保护',
+    stop: '结束',
+    forceKill: '强杀',
+    confirmTitleStop: '结束进程',
+    confirmTitleForce: '强制结束进程',
+    confirmStop: '确定向 {name}（PID {pid}）发送 SIGTERM 吗？',
+    confirmForce: '确定向 {name}（PID {pid}）发送 SIGKILL 强制结束吗？未保存的数据可能会丢失。',
+    cancel: '取消',
+    killedNote: '已向 PID {pid} 发送 {signal}',
+    colPort: '端口', colProcess: '进程', colPid: 'PID', colAddress: '监听地址', colAction: '控制', colCpu: 'CPU', colMem: '内存', colCommand: '命令',
+    metric: { cpu: 'CPU', memory: '内存', disk: '磁盘', network: '网络', battery: '电池', system: '系统', docker: 'Docker' },
+    batteryHealth: '健康度 {percent}%',
+    batteryRemaining: '剩余 {time}',
+    dockerPaused: '已暂停',
+    retry: '重试',
+  },
+};
+
+var _l=(document.documentElement.lang||navigator.language||'en').toLowerCase(); let lang = _l.indexOf('zh') === 0 ? 'zh-CN' : 'en';
+let sample = null;
+let cards = {};
+let config = null;
+let draft = null;
+let supported = true;
+let loading = true;
+let loadError = '';
+let loadHint = '';
+let noteText = '';
+let lastUpdate = null;
+let showSettings = false;
+let saving = false;
+let paused = false;
+let inFlight = false;
+let timer = null;
+let busyPid = null;
+let pendingConfirm = null;
+const portFilterEl = document.getElementById('portFilter');
+
+const hist = { cpu: [], mem: [], rx: [], tx: [] };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = (key, vars) => {
+  const table = STRINGS[lang] || STRINGS.en;
+  let val = table[key];
+  if (val === undefined) val = STRINGS.en[key];
+  if (val === undefined) return key;
+  return String(val).replace(/\{(\w+)\}/g, (_, k) => (vars && k in vars ? String(vars[k]) : `{${k}}`));
+};
+
+function effConfig() {
+  return Object.assign({}, DEFAULT_CONFIG, config || {});
+}
+
+function intervalSec() {
+  const s = Number(effConfig().interval);
+  return Math.min(60, Math.max(1, Number.isFinite(s) ? s : 3));
+}
+
+async function api(path, options) {
+  const res = await fetch(path, Object.assign({ cache: 'no-store' }, options || {}));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || body.ok === false) {
+    const err = new Error(body.error || `HTTP ${res.status}`);
+    err.hint = body.hint || '';
+    throw err;
+  }
+  return body;
+}
+
+function postJSON(path, payload) {
+  return api(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-IHub-Locale': lang },
+    body: JSON.stringify(payload),
+  });
+}
+
+function pushHist(buf, val) {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    buf.push(val);
+    if (buf.length > MAX_HISTORY) buf.shift();
+  }
+}
+
+function scheduleNext() {
+  if (timer !== null) { clearTimeout(timer); timer = null; }
+  if (paused) return;
+  timer = setTimeout(() => { timer = null; load(true); }, intervalSec() * 1000);
+}
+
+async function load(quiet) {
+  if (inFlight) return;
+  inFlight = true;
+  if (!quiet) { loading = true; renderStateOnly(); }
+  try {
+    const res = await api('/api/vitals?locale=' + encodeURIComponent(lang), { headers: { 'X-IHub-Locale': lang } });
+    supported = res.supported !== false;
+    loadError = '';
+    loadHint = '';
+    if (supported && res.sample) {
+      sample = res.sample;
+      cards = res.cards || {};
+      if (res.config) config = res.config;
+      if (!draft) draft = Object.assign({}, config || DEFAULT_CONFIG);
+      pushHist(hist.cpu, sample.cpu && sample.cpu.percent);
+      const mt = sample.mem && sample.mem.total;
+      const mu = sample.mem && sample.mem.used;
+      pushHist(hist.mem, mt && mu != null ? (mu / mt) * 100 : null);
+      pushHist(hist.rx, sample.net && sample.net.rx);
+      pushHist(hist.tx, sample.net && sample.net.tx);
+      lastUpdate = new Date();
+    } else if (!supported) {
+      sample = null;
+      cards = {};
+      if (res.config) config = res.config;
+      if (!draft && config) draft = Object.assign({}, config);
+    }
+  } catch (e) {
+    loadError = (e && e.message) ? e.message : String(e);
+    loadHint = (e && e.hint) ? e.hint : '';
+  } finally {
+    loading = false;
+    inFlight = false;
+    render();
+    scheduleNext();
+  }
+}
+
+function sparkline(values, domain) {
+  if (!values || values.length < 2) return '';
+  const min = domain ? domain.min : Math.min.apply(null, values);
+  const max = domain ? domain.max : Math.max.apply(null, values);
+  const span = (max - min) || 1;
+  const height = 24;
+  const step = 100 / (values.length - 1);
+  const pts = values.map((v, i) => {
+    const c = Math.min(max, Math.max(min, v));
+    const y = 2 + (1 - (c - min) / span) * (height - 4);
+    return `${(i * step).toFixed(2)},${y.toFixed(2)}`;
+  });
+  const line = 'M' + pts.join(' L');
+  const area = `${line} L100,${height} L0,${height} Z`;
+  return `<svg class="spark" viewBox="0 0 100 ${height}" preserveAspectRatio="none" height="24" aria-hidden="true" focusable="false"><path d="${area}" fill="currentColor" opacity="0.12"></path><path d="${line}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" opacity="0.9"></path></svg>`;
+}
+
+function actionButtons(pid, label) {
+  if (!Number.isInteger(pid) || pid <= 1) return '';
+  const dis = busyPid === pid ? ' disabled' : '';
+  const p = Number(pid);
+  return `<span class="row-btns"><button type="button" class="sm" data-kill="${p}" data-force="0"${dis}>${esc(t('stop'))}</button><button type="button" class="sm danger" data-kill="${p}" data-force="1"${dis}>${esc(t('forceKill'))}</button></span>`;
+}
+
+function protectedBadge() {
+  return `<span class="badge">${esc(t('protected'))}</span>`;
+}
+
+function renderCards() {
+  const cfg = effConfig();
+  const order = METRIC_ORDER.filter((k) => {
+    if (k === 'docker' && config && cfg.docker === false) return false;
+    return Boolean(cards[k]) || Boolean(sample);
+  });
+
+  $('cards').innerHTML = order.map((key) => {
+    const card = cards[key] || { summary: '', blocks: [], detail: [] };
+    let blocks = Array.isArray(card.blocks) ? card.blocks.slice() : [];
+    const details = (Array.isArray(card.detail) ? card.detail : []).map((d) => (d && d.text) || '').filter(Boolean);
+    let summary = card.summary || '';
+    let extraHtml = '';
+    let sparkHtml = '';
+
+    if (sample) {
+      if (key === 'cpu') {
+        sparkHtml = sparkline(hist.cpu, { min: 0, max: 100 });
+      } else if (key === 'memory') {
+        sparkHtml = sparkline(hist.mem, { min: 0, max: 100 });
+      } else if (key === 'disk' && sample.disk) {
+        const d = sample.disk;
+        const pct = Math.min(100, Math.max(0, Number(d.percent) || 0));
+        extraHtml += `<div class="bar" title="${esc(pct + '%')}"><div style="width:${pct.toFixed(1)}%"></div></div>`;
+      } else if (key === 'network') {
+        sparkHtml = sparkline(hist.rx, null);
+      } else if (key === 'battery') {
+        const b = sample.battery || {};
+        if (b.present) {
+          const extraDetails = [];
+          if (b.remaining) extraDetails.push(t('batteryRemaining', { time: b.remaining }));
+          if (b.health != null) extraDetails.push(t('batteryHealth', { percent: b.health }));
+          if (extraDetails.length && details.length < 2) {
+            details.push(...extraDetails.slice(0, 2 - details.length));
+          }
+        }
+      } else if (key === 'docker') {
+        if (sample.docker) {
+          if (sample.docker.paused > 0) blocks.push({ label: t('dockerPaused'), value: String(sample.docker.paused) });
+        } else {
+          blocks = [];
+        }
+      }
+    }
+
+    return `<div class="box metric" id="vitals-card-${esc(key)}">
+      <div class="metric-head">
+        <span class="metric-title">${esc(STRINGS[lang].metric[key] || STRINGS.en.metric[key] || key)}</span>
+        <span class="metric-summary" title="${esc(summary)}">${esc(summary || '—')}</span>
+      </div>
+      ${blocks.length ? `<div class="blocks">${blocks.slice(0, 6).map((b) => `<div class="block"><div class="l" title="${esc(b.label)}">${esc(b.label)}</div><div class="v" title="${esc(b.value)}">${esc(b.value)}</div></div>`).join('')}</div>` : ''}
+      ${extraHtml}
+      ${sparkHtml}
+      ${details.length ? `<div class="details">${details.slice(0, 4).map((d) => `<div title="${esc(d)}">${esc(d)}</div>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderPorts() {
+  const all = (sample && Array.isArray(sample.ports)) ? sample.ports : [];
+  const q = (portFilterEl.value || '').trim().toLowerCase();
+  const filtered = all.filter((p) => {
+    if (!q) return true;
+    return String(p.port).includes(q) || String(p.process || '').toLowerCase().includes(q) || String(p.pid).includes(q);
+  });
+  $('portsTitle').textContent = t('portsTitle', { count: all.length });
+  portFilterEl.placeholder = t('portsFilter');
+  if (!filtered.length) {
+    $('portsBody').innerHTML = `<div class="empty">${esc(t('portsEmpty'))}</div>`;
+    return;
+  }
+  const rows = filtered.map((row) => `<tr>
+    <td class="num" style="font-weight:600">:${esc(row.port)}</td>
+    <td class="pname" title="${esc(row.process)}">${esc(row.process)}</td>
+    <td class="num">${esc(row.pid)}</td>
+    <td class="num muted">${esc(row.address)}</td>
+    <td class="right">${row.protected ? protectedBadge() : actionButtons(Number(row.pid), row.process)}</td>
+  </tr>`).join('');
+  $('portsBody').innerHTML = `<div class="table-wrap"><table><thead><tr><th>${esc(t('colPort'))}</th><th>${esc(t('colProcess'))}</th><th>${esc(t('colPid'))}</th><th>${esc(t('colAddress'))}</th><th class="right">${esc(t('colAction'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderProcs() {
+  const top = (sample && Array.isArray(sample.top)) ? sample.top : [];
+  $('procsTitle').textContent = t('topProcessesTitle');
+  if (!top.length) {
+    $('procsBody').innerHTML = `<div class="empty">${esc(t('procsEmpty'))}</div>`;
+    return;
+  }
+  const rows = top.map((p) => `<tr>
+    <td class="num">${esc(p.pid)}</td>
+    <td><div class="pname" title="${esc(p.command || p.name)}">${esc(p.name)}</div>${p.command && p.command !== p.name ? `<div class="cmd" title="${esc(p.command)}">${esc(p.command)}</div>` : ''}</td>
+    <td class="num">${esc(Number(p.cpu || 0).toFixed(1))}%</td>
+    <td class="num">${esc(Number(p.mem || 0).toFixed(1))}%</td>
+    <td class="right">${p.protected ? protectedBadge() : actionButtons(Number(p.pid), p.name)}</td>
+  </tr>`).join('');
+  $('procsBody').innerHTML = `<div class="table-wrap"><table><thead><tr><th>${esc(t('colPid'))}</th><th>${esc(t('colProcess'))}</th><th>${esc(t('colCpu'))}</th><th>${esc(t('colMem'))}</th><th class="right">${esc(t('colAction'))}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function renderSettings() {
+  $('settings').hidden = !showSettings;
+  $('btnSettings').classList.toggle('active', showSettings);
+  if (!showSettings || !draft) return;
+  $('lbl-interval').textContent = t('intervalLabel');
+  $('lbl-disk').textContent = t('diskLabel');
+  $('lbl-iface').textContent = t('ifaceLabel');
+  $('lbl-processes').textContent = t('processesLabel');
+  $('lbl-docker').textContent = t('dockerLabel');
+  $('btnSave').textContent = saving ? t('saving') : t('save');
+  $('btnSave').disabled = saving;
+  if (document.activeElement !== $('f-interval')) $('f-interval').value = draft.interval;
+  if (document.activeElement !== $('f-disk')) $('f-disk').value = draft.disk_path;
+  if (document.activeElement !== $('f-iface')) $('f-iface').value = draft.iface;
+  if (document.activeElement !== $('f-processes')) $('f-processes').value = draft.processes;
+  $('f-docker').checked = Boolean(draft.docker);
+}
+
+function renderStateOnly() {
+  const initial = loading && !sample && !loadError;
+  $('stateBox').hidden = !initial;
+  if (initial) $('stateBox').textContent = t('loading');
+}
+
+function render() {
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  $('title').textContent = t('title');
+  $('btnPause').textContent = paused ? t('resume') : t('pause');
+  $('btnPause').classList.toggle('active', paused);
+  $('btnSettings').textContent = t('settings');
+  $('btnRefresh').textContent = t('refresh');
+  $('btnRefresh').disabled = inFlight;
+  $('refreshNote').textContent = t('refreshNote');
+
+  const s = intervalSec();
+  if (paused) $('statusText').textContent = t('pausedNote', { s });
+  else if (lastUpdate) $('statusText').textContent = t('live', { s, time: lastUpdate.toLocaleTimeString() });
+  else $('statusText').textContent = t('liveNoSample', { s });
+
+  const banner = $('banner');
+  if (loadError && sample) {
+    banner.hidden = false;
+    banner.className = 'banner error';
+    banner.textContent = loadError + (loadHint ? ` (${loadHint})` : '');
+  } else {
+    banner.hidden = true;
+  }
+
+  const note = $('note');
+  note.hidden = !noteText;
+  if (noteText) note.textContent = noteText;
+
+  renderSettings();
+
+  const showFullError = Boolean(loadError) && !sample && supported;
+  if (loading && !sample) {
+    $('stateBox').hidden = false;
+    $('stateBox').innerHTML = `<div>${esc(t('loading'))}</div>`;
+    $('content').hidden = true;
+    return;
+  }
+  if (showFullError) {
+    $('stateBox').hidden = false;
+    $('stateBox').innerHTML = `<div style="margin-bottom:8px">${esc(loadError)}</div>${loadHint ? `<div class="muted" style="margin-bottom:12px">${esc(loadHint)}</div>` : ''}<button type="button" class="sm" data-retry="1">${esc(t('retry'))}</button>`;
+    $('content').hidden = true;
+    return;
+  }
+
+  $('stateBox').hidden = true;
+  $('content').hidden = false;
+  $('unsupported').hidden = supported;
+  $('dash').hidden = !supported;
+  if (!supported) {
+    $('unsupported').textContent = t('unsupported');
+    return;
+  }
+
+  renderCards();
+  renderPorts();
+  renderProcs();
+}
+
+function findProcessName(pid) {
+  if (sample) {
+    const top = sample.top || [];
+    for (const p of top) if (p.pid === pid) return p.name;
+    const ports = sample.ports || [];
+    for (const p of ports) if (p.pid === pid) return p.process;
+  }
+  return String(pid);
+}
+
+function openConfirm(pid, force) {
+  const name = findProcessName(pid);
+  pendingConfirm = { pid, force };
+  $('modalTitle').textContent = force ? t('confirmTitleForce') : t('confirmTitleStop');
+  $('modalMsg').textContent = force ? t('confirmForce', { name, pid }) : t('confirmStop', { name, pid });
+  $('modalOk').textContent = force ? t('forceKill') : t('stop');
+  $('modalCancel').textContent = t('cancel');
+  $('modal').hidden = false;
+  $('modalCancel').focus();
+}
+
+function closeConfirm() {
+  pendingConfirm = null;
+  $('modal').hidden = true;
+}
+
+async function doKill(pid, force) {
+  busyPid = pid;
+  noteText = '';
+  render();
+  try {
+    const res = await postJSON('/api/vitals/process/kill', { pid, force });
+    noteText = t('killedNote', { pid: res.pid, signal: res.signal });
+  } catch (e) {
+    noteText = (e.message || String(e)) + (e.hint ? ` (${e.hint})` : '');
+  } finally {
+    busyPid = null;
+  }
+  await load(true);
+}
+
+$('btnPause').addEventListener('click', () => {
+  paused = !paused;
+  if (timer !== null) { clearTimeout(timer); timer = null; }
+  render();
+  if (!paused) scheduleNext();
+});
+
+$('btnSettings').addEventListener('click', () => {
+  showSettings = !showSettings;
+  if (showSettings) draft = Object.assign({}, config || DEFAULT_CONFIG);
+  render();
+});
+
+$('btnRefresh').addEventListener('click', () => {
+  load(true);
+});
+
+$('portFilter').addEventListener('input', renderPorts);
+
+$('portsBody').addEventListener('click', onKillClick);
+$('procsBody').addEventListener('click', onKillClick);
+
+function onKillClick(e) {
+  const btn = e.target.closest('[data-kill]');
+  if (!btn || btn.disabled) return;
+  const pid = Number(btn.getAttribute('data-kill'));
+  const force = btn.getAttribute('data-force') === '1';
+  if (Number.isInteger(pid) && pid > 1) openConfirm(pid, force);
+}
+
+$('stateBox').addEventListener('click', (e) => {
+  if (e.target.closest('[data-retry]')) load(false);
+});
+
+$('modalCancel').addEventListener('click', closeConfirm);
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeConfirm(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('modal').hidden) closeConfirm();
+});
+$('modalOk').addEventListener('click', () => {
+  if (!pendingConfirm) return;
+  const { pid, force } = pendingConfirm;
+  closeConfirm();
+  doKill(pid, force);
+});
+
+$('f-interval').addEventListener('input', (e) => { if (draft) draft.interval = Number(e.target.value) || 3; });
+$('f-disk').addEventListener('input', (e) => { if (draft) draft.disk_path = e.target.value; });
+$('f-iface').addEventListener('input', (e) => { if (draft) draft.iface = e.target.value; });
+$('f-processes').addEventListener('input', (e) => { if (draft) draft.processes = Number(e.target.value) || 5; });
+$('f-docker').addEventListener('change', (e) => { if (draft) draft.docker = e.target.checked; });
+
+$('btnSave').addEventListener('click', async () => {
+  if (!draft || saving) return;
+  saving = true;
+  noteText = '';
+  renderSettings();
+  const body = {
+    interval: draft.interval,
+    disk_path: draft.disk_path,
+    iface: draft.iface,
+    docker: Boolean(draft.docker),
+    processes: draft.processes,
+  };
+  try {
+    const res = await postJSON('/api/vitals/config', body);
+    if (res.config) {
+      config = res.config;
+      draft = Object.assign({}, res.config);
+    }
+    showSettings = false;
+    noteText = t('saved');
+  } catch (e) {
+    noteText = (e.message || String(e)) + (e.hint ? ` (${e.hint})` : '');
+  } finally {
+    saving = false;
+  }
+  render();
+  await load(true);
+});
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.dataset.theme = theme;
+  } else if (theme === 'system' || theme === '') {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+function applyLang(value) {
+  if (!value) return;
+  const next = String(value).toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  if (next !== lang) {
+    lang = next;
+    render();
+    load(true);
+  }
+}
+
+window.addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m || typeof m !== 'object') return;
+  if (m.type === 'ihub:theme') {
+    applyTheme(m.theme);
+  } else if (m.type === 'ihub:init') {
+    applyTheme(m.theme);
+    if (m.lang) applyLang(m.lang);
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  if (timer !== null) { clearTimeout(timer); timer = null; }
+});
+
+load(false);
+</script>
+</body>
+</html>

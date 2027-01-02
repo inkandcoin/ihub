@@ -1,6 +1,7 @@
 package server
 
 import (
+	"html"
 	"io/fs"
 	"net/http"
 	"os"
@@ -106,16 +107,85 @@ func serveMainIndexHTML(w http.ResponseWriter, r *http.Request, webFS fs.FS, pat
 	serveLocalizedHTMLBytes(w, r, data, lang)
 }
 
-func servePluginPanelFile(w http.ResponseWriter, r *http.Request, filePath, lang string) {
+func servePluginPanelFile(w http.ResponseWriter, r *http.Request, filePath, lang, theme string) {
 	if strings.HasSuffix(strings.ToLower(filePath), ".html") {
 		data, err := os.ReadFile(filePath)
 		if err != nil {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		data = setHTMLThemeAttr(data, theme)
+		data = injectThemeBridge(data)
 		serveLocalizedHTMLBytes(w, r, data, lang)
 		return
 	}
 	w.Header().Set("Content-Language", lang)
 	http.ServeFile(w, r, filePath)
+}
+
+func setHTMLThemeAttr(data []byte, theme string) []byte {
+	if theme != "light" {
+		theme = "dark"
+	}
+	s := string(data)
+	loc := htmlTagRe.FindStringIndex(s)
+	if loc == nil {
+		return data
+	}
+	tag := s[loc[0]:loc[1]]
+	if dataThemeAttrRe.MatchString(tag) {
+		tag = dataThemeAttrRe.ReplaceAllString(tag, ` data-theme="`+theme+`"`)
+	} else {
+		tag = strings.TrimSuffix(tag, ">") + ` data-theme="` + theme + `">`
+	}
+	return []byte(s[:loc[0]] + tag + s[loc[1]:])
+}
+
+// pluginThemeBridgeJS applies host-pushed `--ink-*` CSS variables onto the plugin document root.
+// Cross-origin iframes do not inherit host CSS variables, so the host sends computed values over
+// `ihub:theme`. CSS custom properties cascade automatically — no plugin JS re-render needed, and
+// external plugins' own `ihub:theme` handlers still receive the same message event.
+const pluginThemeBridgeJS = `<script id="ihub-theme-bridge">(function(){var mode='',lastKey='',pending=false,hooked=false;function report(){if(pending)return;pending=true;requestAnimationFrame(function(){pending=false;if(window.parent===window||!document.body)return;var de=document.documentElement,b=document.body,csB=getComputedStyle(b),csD=getComputedStyle(de),bg=csB.backgroundColor;if(mode!=='flow'){var locked=csB.overflowY==='hidden'||csD.overflowY==='hidden'||csB.overflowY==='clip'||csD.overflowY==='clip';var sh=Math.max(b.scrollHeight,de.scrollHeight);if(!locked&&sh>window.innerHeight+4){mode='flow';de.style.overflowY='hidden';b.style.overflowY='hidden';}else{mode='app';}}var msg=mode==='flow'?{type:'ihub:panel-layout',mode:'flow',height:Math.max(200,Math.ceil(Math.max(b.scrollHeight,de.scrollHeight))),bg:bg}:{type:'ihub:panel-layout',mode:'app',bg:bg};var key=msg.mode+':'+(msg.height||0)+':'+(msg.bg||'');if(key!==lastKey){lastKey=key;try{window.parent.postMessage(msg,'*');}catch(_){}}});}function apply(m){if(!m||m.type!=='ihub:theme')return;var r=document.documentElement;if(m.theme==='light'||m.theme==='dark')r.setAttribute('data-theme',m.theme);var t=m.tokens;if(t&&typeof t==='object'){for(var k in t){if(Object.prototype.hasOwnProperty.call(t,k)&&k.slice(0,2)==='--'&&typeof t[k]==='string'){r.style.setProperty(k,t[k]);}}}report();}window.addEventListener('message',function(e){apply(e.data);if(e.data&&e.data.type==='ihub:measure')report();});try{if(window.parent!==window)window.parent.postMessage({type:'ihub:theme-ready'},'*');}catch(_){}function start(){if(hooked)return;hooked=true;if(typeof ResizeObserver!=='undefined'){var ro=new ResizeObserver(function(){report();});ro.observe(document.documentElement);ro.observe(document.body);}if(typeof MutationObserver!=='undefined'){new MutationObserver(function(){if(mode!=='flow')report();}).observe(document.body,{childList:true,subtree:true});}window.addEventListener('load',report);report();setTimeout(report,300);setTimeout(report,1000);setTimeout(report,2500);}if(document.body)start();else document.addEventListener('DOMContentLoaded',start);})();</script></head>`
+
+func injectThemeBridge(data []byte) []byte {
+	s := string(data)
+	if strings.Contains(s, `id="ihub-theme-bridge"`) {
+		return data
+	}
+	idx := strings.LastIndex(strings.ToLower(s), "</head>")
+	if idx < 0 {
+		return append([]byte(pluginThemeBridgeJS[:len(pluginThemeBridgeJS)-len("</head>")]), data...)
+	}
+	return []byte(s[:idx] + pluginThemeBridgeJS + s[idx+len("</head>"):])
+}
+
+// standaloneShellHTML renders a minimal chromeless page ON THE PLUGIN'S OWN ORIGIN that frames
+// the real plugin HTML (`embed=1`, fetched as an iframe so Sec-Fetch-Dest=iframe bypasses the shell).
+// URL in the browser address bar therefore stays the clean plugin URL (http://<id>.ihub.localhost:<port>/)
+// while inner HTML runs in its native iframe viewport (no root-CSS compositing side effects).
+func standaloneShellHTML(lang, theme, innerSrc, title string) []byte {
+	if theme != "light" {
+		theme = "dark"
+	}
+	bg, line := "#1a1b1e", "#2d3139" // ihub default dark --ink-1 / --ink-line
+	if theme == "light" {
+		bg, line = "#f6f3ec", "#dfd9cc"
+	}
+	src := html.EscapeString(innerSrc)
+	docTitle := html.EscapeString(title)
+	return []byte(`<!doctype html><html lang="` + lang + `" data-theme="` + theme + `"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + docTitle + `</title><style>html,body{margin:0;height:100%;background:` + bg + `}body{box-sizing:border-box;padding:16px 20px}.ihub-shell{box-sizing:border-box;max-width:1320px;height:100%;margin:0 auto;display:flex;flex-direction:column}.ihub-shell iframe{flex:1 1 auto;min-height:0;width:100%;box-sizing:border-box;border:1px solid ` + line + `;border-radius:10px;background:` + bg + `}@media(max-width:640px){body{padding:8px}}</style></head><body><div class="ihub-shell"><iframe id="f" src="` + src + `" allow="clipboard-write" title="` + docTitle + `"></iframe></div><script>(function(){var f=document.getElementById('f');function sendTheme(){if(f.contentWindow){f.contentWindow.postMessage({type:'ihub:theme',theme:'` + theme + `'},window.location.origin);}}window.addEventListener('message',function(e){if(e.source===f.contentWindow&&e.data&&e.data.type==='ihub:theme-ready'){sendTheme();}});f.addEventListener('load',sendTheme);})();</script></body></html>`)
+}
+
+func wantsStandaloneShell(r *http.Request) bool {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("embed"))) {
+	case "1", "true":
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("standalone"))) {
+	case "1", "true":
+		return true
+	case "0", "false":
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")), "document")
 }

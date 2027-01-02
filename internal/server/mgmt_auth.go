@@ -77,7 +77,7 @@ func localeForRequest(r *http.Request, paths config.Paths) string {
 }
 
 // requestOriginAllowed enforces strict same-origin Fetch Metadata and Origin/Referer checks.
-// It is safe against plugin origins (*.plugins.localhost), cross-site forms, and Referer spoofing tricks.
+// It is safe against plugin origins (*.ihub.localhost), cross-site forms, and Referer spoofing tricks.
 func requestOriginAllowed(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin != "" {
@@ -103,7 +103,7 @@ func requestOriginAllowed(r *http.Request) bool {
 	if ref == "" {
 		return true
 	}
-	for _, bad := range []string{"/capsules/", "/plugins/", ".plugins.localhost"} {
+	for _, bad := range []string{"/capsules/", "/plugins/", ".ihub.localhost"} {
 		if strings.Contains(ref, bad) {
 			return false
 		}

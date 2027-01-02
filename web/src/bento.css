@@ -774,7 +774,7 @@
    窗口窄到留白会吃掉墙本身时（< 1024）就不留了：那时「宽度恒定」的代价比抖动更大。 */
 @media (min-width: 1024px) {
   .ui-main[data-wall-tool][data-wall-page] {
-    --wall-inset: calc(var(--bento-pad-x) + var(--sidebar-w) / 2);
+    --wall-inset: calc(var(--bento-pad-x) + (var(--sidebar-w) - var(--sidebar-w-rail, 56px)) / 2);
   }
 }
 
@@ -782,14 +782,79 @@
   padding-inline: var(--wall-inset, var(--bento-pad-x));
 }
 
-/* 页头与画布同一条左边线：内缩 + 画布被上限卡住时居中剩下的余量（宽屏才有余量）。不这样
-   的话，收起侧栏后画布往中间缩、页头还贴在窗口左边缘，两者看起来像两页东西。 */
-.ui-main[data-wall-tool] .ui-pagehead {
-  padding-inline: calc(
-    var(--wall-inset, var(--bento-pad-x)) +
-      max(0px, (100% - 2 * var(--wall-inset, var(--bento-pad-x)) - var(--wall-canvas, 1320px)) / 2)
-  );
+/* 插件工具页与独立页共用信息桌面的画布宽度设计：
+   画布上限同为 --wall-canvas (1320px)，左右基础内缩同为 --bento-pad-x (20px)；
+   侧栏收起为 56px 窄图标栏时把宽度差的一半摊进两侧内缩（20 + (256-56)/2 = 120px），
+   使两态可用画布宽度同为 W - 296px（>=1024px 时启用，避免窄屏留白吃掉内容），
+   与信息墙画布规则保持一致。 */
+.ui-main {
+  --wall-canvas: 1320px;
+  --wall-inset: var(--bento-pad-x, 20px);
 }
+
+@media (min-width: 1024px) {
+  .ui-main[data-sidebar-collapsed] {
+    --wall-inset: calc(var(--bento-pad-x, 20px) + (var(--sidebar-w, 256px) - var(--sidebar-w-rail, 56px)) / 2);
+  }
+}
+
+
+
+.ui-plugin-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--bento-pad-y, 16px);
+  padding-inline: var(--wall-inset, var(--bento-pad-x, 20px));
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+/* 插件页外层滚动：长文档内容由外层容器统一滚动，滚动条贴窗口最右侧，消除内嵌框感 */
+.ui-plugin-stage--flow {
+  display: block;
+  padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+.ui-plugin-canvas--flow {
+  flex: 0 0 auto;
+  min-height: 100%;
+  max-width: var(--wall-canvas, 1320px);
+  margin-left: auto;
+  margin-right: auto;
+  padding: var(--bento-pad-y, 16px) var(--wall-inset, var(--bento-pad-x, 20px)) 32px;
+  box-sizing: border-box;
+}
+
+/* 应用型插件（内部固定视口布局，如 music）：铺满主内容区，去掉外层留白框，让内部滚动区贴右侧窗口边 */
+.ui-plugin-stage--app {
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+.ui-plugin-canvas--app {
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.ui-plugin-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: var(--wall-canvas, 1320px);
+  margin-left: auto;
+  margin-right: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+
 
 /* `.wall-pages` 是 stage 的弹性子项（里面装 pager + 导航）；pager 再撑满它 —— 少了这两行，
    包一层 flex 容器会把墙压成内容宽度（实测 12 列变 4 列，卡片全都窄成图标） */

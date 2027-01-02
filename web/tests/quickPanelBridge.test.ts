@@ -9,8 +9,8 @@ import {
 
 test('buildQuickPanelUrl sets surface=launcher and optional q', () => {
   assert.equal(
-    buildQuickPanelUrl('http://memos.plugins.localhost:8790/', 'http://127.0.0.1:8790', ' 买牛奶 '),
-    'http://memos.plugins.localhost:8790/?surface=launcher&q=%E4%B9%B0%E7%89%9B%E5%A5%B6',
+    buildQuickPanelUrl('http://memos.ihub.localhost:8790/', 'http://127.0.0.1:8790', ' 买牛奶 '),
+    'http://memos.ihub.localhost:8790/?surface=launcher&q=%E4%B9%B0%E7%89%9B%E5%A5%B6',
   )
   assert.equal(
     buildQuickPanelUrl('/plugins/memos/panel/index.html?day=all', 'http://127.0.0.1:8790', ''),

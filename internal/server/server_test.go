@@ -58,7 +58,7 @@ func TestServerSecurityIsolationAndCoreRoutes(t *testing.T) {
 
 	// 3. Plugin subdomain Origin -> /api/health MUST return 403
 	reqOrig := httptest.NewRequest(http.MethodGet, "/api/health", nil)
-	reqOrig.Header.Set("Origin", "http://hello-world.plugins.localhost:8790")
+	reqOrig.Header.Set("Origin", "http://hello-world.ihub.localhost:8790")
 	recOrig := httptest.NewRecorder()
 	h.ServeHTTP(recOrig, reqOrig)
 	if recOrig.Code != http.StatusForbidden {
@@ -78,14 +78,14 @@ func TestServerSecurityIsolationAndCoreRoutes(t *testing.T) {
 	}
 
 	// 5. Plugin isolated subdomain serves panel HTML with CSP AND proxies /api/ping to plugin backend
-	reqPanel := httptest.NewRequest(http.MethodGet, "http://hello-world.plugins.localhost:8790/", nil)
+	reqPanel := httptest.NewRequest(http.MethodGet, "http://hello-world.ihub.localhost:8790/", nil)
 	recPanel := httptest.NewRecorder()
 	h.ServeHTTP(recPanel, reqPanel)
 	if recPanel.Code != http.StatusOK || !strings.Contains(recPanel.Header().Get("Content-Security-Policy"), "connect-src 'self'") {
 		t.Fatalf("unexpected subdomain panel: %d csp=%q", recPanel.Code, recPanel.Header().Get("Content-Security-Policy"))
 	}
 
-	reqPing := httptest.NewRequest(http.MethodGet, "http://hello-world.plugins.localhost:8790/api/ping", nil)
+	reqPing := httptest.NewRequest(http.MethodGet, "http://hello-world.ihub.localhost:8790/api/ping", nil)
 	recPing := httptest.NewRecorder()
 	h.ServeHTTP(recPing, reqPing)
 	if recPing.Code != http.StatusOK || !strings.Contains(recPing.Body.String(), `"ok": true`) && !strings.Contains(recPing.Body.String(), `"ok":true`) {

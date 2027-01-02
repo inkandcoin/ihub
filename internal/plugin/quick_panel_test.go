@@ -42,11 +42,11 @@ func writeQuickPanelPlugin(t *testing.T, root, quickPanel string) string {
 func TestLauncherQuickPanelValidationAndURLs(t *testing.T) {
 	// Accepted forms: plugin-root relative file, panel-relative file, "." root, directory.
 	cases := map[string]string{
-		"panel/quick.html": "http://demoq.plugins.localhost:8790/quick.html",
-		"quick.html":       "http://demoq.plugins.localhost:8790/quick.html",
-		".":                "http://demoq.plugins.localhost:8790/",
-		"panel":            "http://demoq.plugins.localhost:8790/",
-		"sub":              "http://demoq.plugins.localhost:8790/sub/",
+		"panel/quick.html": "http://demoq.ihub.localhost:8790/quick.html",
+		"quick.html":       "http://demoq.ihub.localhost:8790/quick.html",
+		".":                "http://demoq.ihub.localhost:8790/",
+		"panel":            "http://demoq.ihub.localhost:8790/",
+		"sub":              "http://demoq.ihub.localhost:8790/sub/",
 	}
 	for quick, wantURL := range cases {
 		dir := writeQuickPanelPlugin(t, t.TempDir(), quick)
@@ -54,7 +54,7 @@ func TestLauncherQuickPanelValidationAndURLs(t *testing.T) {
 		if err != nil {
 			t.Fatalf("quick_panel %q should validate, got %v", quick, err)
 		}
-		if got := quickPanelURLFor(dir, mf.Panel, mf.Launcher.QuickPanel, "http://demoq.plugins.localhost:8790/"); got != wantURL {
+		if got := quickPanelURLFor(dir, mf.Panel, mf.Launcher.QuickPanel, "http://demoq.ihub.localhost:8790/"); got != wantURL {
 			t.Fatalf("quick_panel %q: url = %q, want %q", quick, got, wantURL)
 		}
 	}
@@ -82,7 +82,7 @@ func TestLauncherQuickPanelValidationAndURLs(t *testing.T) {
 			break
 		}
 	}
-	if found.ID == "" || found.QuickPanelURL != "" || found.PanelURL != "http://demoq.plugins.localhost:8790/" {
+	if found.ID == "" || found.QuickPanelURL != "" || found.PanelURL != "http://demoq.ihub.localhost:8790/" {
 		t.Fatalf("missing quick_panel should yield empty QuickPanelURL while keeping PanelURL: %+v", found)
 	}
 }

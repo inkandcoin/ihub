@@ -15,6 +15,7 @@ export const en = {
   'app.launcherTooltip': 'Open launcher: apps and commands (⌘K)',
   'app.hotkeyTooltip': 'Global hotkey (editable in the launcher)',
   'app.toggleTheme': 'Toggle theme',
+  'app.openStandalone': 'Open in standalone page',
   'app.themeToLight': 'Switch to light mode',
   'app.themeToDark': 'Switch to dark mode',
 
@@ -38,6 +39,7 @@ export const zhCN = {
   'app.launcherTooltip': '打开启动器：应用与指令（⌘K）',
   'app.hotkeyTooltip': '全局热键（在启动器里可修改）',
   'app.toggleTheme': '切换主题',
+  'app.openStandalone': '在独立页打开',
   'app.themeToLight': '切换到日间模式（浅色）',
   'app.themeToDark': '切换到夜间模式（深色）',
 

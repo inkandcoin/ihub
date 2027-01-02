@@ -64,23 +64,23 @@ func builtinSpecs(paths config.Paths, sharedCards *cards.Store) map[string]built
 	linksStore := newCardsStore()
 	svcStore := newCardsStore()
 
-	out["links"] = entry(
+	out["links"] = attachBuiltinPanel(paths, entry(
 		"links", "inprocess", "bookmark", 30,
 		[]string{"/api/links"},
 		bi("Bookmarks", "书签"),
 		bi("Bookmarks", "书签"),
 		bi("Bookmark groups, LAN/WAN links and website favicon tiles", "管理书签分组、LAN/WAN 地址与墙面书签图标"),
 		func() http.Handler { return newLinksMux(linksStore) },
-	)
+	), linksPanelHTML)
 
-	out["services"] = entry(
+	out["services"] = attachBuiltinPanel(paths, entry(
 		"services", "inprocess", "server", 30,
 		[]string{"/api/services"},
 		bi("Services", "服务"),
 		bi("Services", "服务"),
 		bi("Service status probes and Proxmox/Traefik/AdGuard metric cards", "家庭服务状态探测与 Proxmox/Traefik/AdGuard 指标卡"),
 		func() http.Handler { return newServicesMux(svcStore) },
-	)
+	), servicesPanelHTML)
 
 	httpEntry := entry(
 		"httpjson", "process", "braces", 60,
@@ -90,31 +90,25 @@ func builtinSpecs(paths config.Paths, sharedCards *cards.Store) map[string]built
 		bi("Turn any JSON HTTP endpoint into wall cards with paths and format templates", "把任意 JSON 接口按路径和模板渲染成信息墙指标卡片"),
 		func() http.Handler { return httpjson.NewHandler() },
 	)
-	// Materialize embedded panel into cache dir so standard static file serving works identically.
-	panelRoot := filepath.Join(paths.CacheDir, "builtin", "httpjson")
-	_ = os.MkdirAll(filepath.Join(panelRoot, "panel"), 0o755)
-	_ = config.WriteFileAtomic(filepath.Join(panelRoot, "panel", "index.html"), httpjson.PanelIndexHTML, 0o644)
-	httpEntry.manifest.Panel = "panel"
-	httpEntry.dir = panelRoot
-	out["httpjson"] = httpEntry
+	out["httpjson"] = attachBuiltinPanel(paths, httpEntry, httpjson.PanelIndexHTML)
 
-	out["rss"] = entry(
+	out["rss"] = attachBuiltinPanel(paths, entry(
 		"rss", "process", "rss", 120,
 		[]string{"/api/rss"},
 		bi("RSS feeds", "RSS 订阅"),
 		bi("RSS feeds", "RSS 订阅"),
 		bi("Subscribe to RSS / Atom feeds and show the latest headlines on the wall", "订阅 RSS / Atom 源，在信息墙上展示最新标题与摘要"),
 		func() http.Handler { return rss.NewHandler() },
-	)
+	), rss.PanelIndexHTML)
 
-	out["vitals"] = entry(
+	out["vitals"] = attachBuiltinPanel(paths, entry(
 		"vitals", "process", "activity", 15,
 		[]string{"/api/vitals"},
 		bi("Vitals", "本机体检"),
 		bi("Vitals", "本机体检"),
 		bi("Local CPU, memory, disk, network, battery, processes, listening ports and Docker cards", "本机 CPU、内存、磁盘、网络、电池、进程、监听端口与 Docker 状态卡片"),
 		func() http.Handler { return vitals.NewHandler() },
-	)
+	), vitals.PanelIndexHTML)
 
 	applyBuiltinCLIs(out)
 	return out
@@ -134,4 +128,23 @@ func NewBuiltinHandler(paths config.Paths, id string) (http.Handler, bool) {
 		return nil, false
 	}
 	return b.newHandler(), true
+}
+
+// attachBuiltinPanel materializes an embedded HTML panel into cache/builtin/<id>/panel so
+// standard static file serving (ResolvePanelFile) works identically for in-process and
+// subprocess builtins, standalone browser pages, and external plugin installs.
+func attachBuiltinPanel(paths config.Paths, e builtinEntry, html []byte) builtinEntry {
+	if len(html) == 0 {
+		return e
+	}
+	panelRoot := filepath.Join(paths.CacheDir, "builtin", e.manifest.ID)
+	if err := os.MkdirAll(filepath.Join(panelRoot, "panel"), 0o755); err != nil {
+		return e
+	}
+	if err := config.WriteFileAtomic(filepath.Join(panelRoot, "panel", "index.html"), html, 0o644); err != nil {
+		return e
+	}
+	e.manifest.Panel = "panel"
+	e.dir = panelRoot
+	return e
 }

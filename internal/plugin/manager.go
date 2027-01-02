@@ -510,9 +510,9 @@ func formatPanelURL(id, isolation, hostBaseURL string) string {
 			if host == "127.0.0.1" || host == "localhost" {
 				port := u.Port()
 				if port != "" {
-					return fmt.Sprintf("%s://%s.plugins.localhost:%s/", u.Scheme, id, port)
+					return fmt.Sprintf("%s://%s.ihub.localhost:%s/", u.Scheme, id, port)
 				}
-				return fmt.Sprintf("%s://%s.plugins.localhost/", u.Scheme, id)
+				return fmt.Sprintf("%s://%s.ihub.localhost/", u.Scheme, id)
 			}
 		}
 	}

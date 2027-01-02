@@ -280,17 +280,6 @@ const ABS_FMT = new Intl.DateTimeFormat('zh-CN', {
   hour12: false,
 })
 
-/**
- * A slot the host page renders for the wall's own controls (`App.tsx` renders two empty ones in the page
- * header). Read in an effect, not during render: by then the slot exists, and a host without one simply
- * gets `null` — the wall then keeps its controls inline instead of losing them.
- */
-function usePageheadSlot(selector: string): HTMLElement | null {
-  const [el, setEl] = useState<HTMLElement | null>(null)
-  useEffect(() => setEl(document.querySelector<HTMLElement>(selector)), [selector])
-  return el
-}
-
 const CLOCK_FMT = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
   hour: '2-digit',
@@ -393,7 +382,6 @@ export interface WallCustomize {
   open: boolean
   setOpen: (open: boolean) => void
   onTheme: (theme: ThemeMode) => void
-  /** Palette on top of the mode (`html[data-skin]`) */
   onSkin: (skin: ThemeSkin) => void
   onSize: (id: string, size: CardSize | null) => void
   onToggleHidden: (id: string) => void
@@ -2565,20 +2553,26 @@ export default function Dashboard({
     }
     const own = (t: Tool) => ({ appId: `tool:${t.id}`, appName: t.name, appIcon: t.icon })
 
-    const cellAppLookup = (cellId: string): { appId: string; appName: string; appIcon?: string } => {
-      const owner = ownerByCell.get(cellId)
+    const cellAppLookup = (cell: Cell): { appId: string; appName: string; appIcon?: string } => {
+      const owner = ownerByCell.get(cell.id)
       if (owner) return owner
-      // Unrecognized cells get their own group by id prefix; ownership is never guessed
-      const prefix = cellId.split('.')[0]
-      const match = toolMap.get(prefix)
-      if (match) return own(match)
-      return { appId: prefix, appName: prefix, appIcon: cellIcon(cellId) }
+      // `source` carries the producer id (`services:...`, `links:group:...`, `rss:...`);
+      // fall back to id prefix (`svc.*` -> services, `link.*` -> links) before grouping by prefix.
+      const prefix = cell.id.split('.')[0]
+      const sourcePrefix = (cell.source || '').split(':')[0]
+      const candidates = [sourcePrefix, prefix, prefix === 'svc' ? 'services' : prefix === 'link' ? 'links' : '']
+      for (const key of candidates) {
+        if (!key) continue
+        const match = toolMap.get(key)
+        if (match) return own(match)
+      }
+      return { appId: prefix, appName: prefix, appIcon: cellIcon(cell.id) }
     }
 
     // 1. Cell cards (anything not currently on the desktop)
     for (const c of enabled) {
       if (isOnDesktop(c.id, 'cell')) continue
-      const meta = cellAppLookup(c.id)
+      const meta = cellAppLookup(c)
       const box = boxOf(c)
       out.push({
         id: c.id,
@@ -2613,12 +2607,22 @@ export default function Dashboard({
         appIcon = linksTool?.icon ?? 'link'
         appId = 'tool:links'
       } else {
+        // Capsule icons share one library group; each item still shows its own capsule name.
         const a = vaultMap.get(i.id)
-        if (a) {
-          appName = vaultCapsuleTitle(a)
-          appIcon = a.icon?.trim() || 'capsule'
-          appId = i.id
-        }
+        const capsuleName = a ? vaultCapsuleTitle(a) : i.name
+        const groupLabel = t('dashboard.library.capsuleGroup')
+        out.push({
+          id: i.id,
+          title: capsuleName,
+          icon: i.icon,
+          kind: 'icon',
+          appId: 'group:capsules',
+          appName: groupLabel,
+          appIcon: 'capsule',
+          group: groupLabel,
+          sizeLabel: '1×1',
+        })
+        continue
       }
 
       out.push({
@@ -3201,97 +3205,58 @@ export default function Dashboard({
     </nav>
   ) : null
 
-  // The wall's bar is the page header's bar: App renders two empty slots up there and the wall portals
-  // its meta text and its actions into them, so there is **one** line instead of a page header plus a
-  // second row of its own. Ownership stays here (counts, edit mode, refresh); the header only says
-  // where they sit. A host that renders the wall alone gets no slot and keeps the inline row.
-  const metaSlot = usePageheadSlot('[data-pagehead-meta]')
-  const actionsSlot = usePageheadSlot('[data-pagehead-actions]')
-
-  // Browse mode is a content page, not an admin console: the cell count, generation time and refresh
-  // button only appear once the user enters edit mode. Browse leaves a single edit icon in the header.
-  const wallMeta = editMode ? (
-    <>
-      {data && (
-        <span className="text-xs text-[var(--ink-text-3)]">
-          {t('dashboard.count', { count: shownCount })}
-          {abnormal > 0
-            ? t('dashboard.countAbnormal', { count: abnormal })
-            : shownCount > 0
-              ? t('dashboard.countAllOk')
-              : ''}
+  const editFooter = customize ? (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-text-3)]">
+        <span className="truncate">
+          {data
+            ? t('dashboard.count', { count: shownCount }) +
+              (abnormal > 0
+                ? t('dashboard.countAbnormal', { count: abnormal })
+                : shownCount > 0
+                  ? t('dashboard.countAllOk')
+                  : '')
+            : ''}
         </span>
-      )}
-      {data && (
-        <span
-          className="wall-meta__time text-[11px] text-[var(--ink-text-3)]"
-          title={t('dashboard.generatedAt', { time: data.generated_at })}
-        >
-          {/* Snapshot time and the live clock are written separately: two formats side by side for the same instant
-              (`08:26 08:26:24 生成`) read like a duplicate */}
-          {t('dashboard.generatedLine', {
-            time: absTime(data.generated_at),
-            now: CLOCK_FMT.format(now),
-          })}
-        </span>
-      )}
-    </>
-  ) : null
-
-  const wallActions = (
-    <>
-      {/* Desktop edit mode: entering edit mode auto-collapses the sidebar and opens the unified
-          left drawer (Component Library + Appearance & Layout); exiting closes it. */}
-      {customize && (
+        {data && (
+          <span className="shrink-0" title={t('dashboard.generatedAt', { time: data.generated_at })}>
+            {CLOCK_FMT.format(now)}
+          </span>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2">
         <button
-          data-edit-trigger
-          onClick={() => {
-            const next = !editMode
-            customize.setEditMode(next)
-            if (!next) customize.setOpen(false)
-          }}
-          aria-pressed={editMode}
-          aria-label={editMode ? undefined : t('dashboard.edit')}
-          className={
-            editMode
-              ? 'ui-btn ui-btn--on'
-              : 'ui-btn ui-btn--ghost ui-btn--icon'
-          }
-          title={t('dashboard.editTooltip')}
-        >
-          <Icon name={editMode ? 'check' : 'edit'} />
-          {editMode && <span>{t('dashboard.done')}</span>}
-        </button>
-      )}
-      {/* Force: bypass the server's group TTL and failure backoff (a plain re-GET would return the
-          same cached values until the next scheduled refresh). Edit mode only. */}
-      {editMode && (
-        <button
+          type="button"
           onClick={() => void load(true)}
           disabled={refreshing || loading}
-          className="ui-btn ui-btn--ghost ui-btn--icon"
+          className="ui-btn ui-btn--ghost ui-btn--icon shrink-0"
           title={t('dashboard.refresh')}
           aria-label={t('dashboard.refresh')}
         >
           <Icon name="refresh" />
         </button>
-      )}
-    </>
-  )
+        <button
+          type="button"
+          data-edit-trigger
+          onClick={() => {
+            customize.setEditMode(false)
+            customize.setOpen(false)
+          }}
+          aria-pressed={editMode}
+          className="ui-btn ui-btn--primary shrink-0"
+          title={t('dashboard.done')}
+        >
+          <Icon name="check" size={14} />
+          <span>{t('dashboard.done')}</span>
+        </button>
+      </div>
+    </div>
+  ) : null
 
   return (
     <div className="space-y-4">
-      {/* The wall's name for assistive tech lives here even though the visual header is the page header's. */}
+      {/* The wall's name for assistive tech lives here (visual chrome lives in the sidebar). */}
       <h2 className="sr-only">{t('dashboard.title')}</h2>
-      {metaSlot && createPortal(wallMeta, metaSlot)}
-      {actionsSlot && createPortal(wallActions, actionsSlot)}
-      {!metaSlot && !actionsSlot && (
-        <div className="relative flex flex-wrap items-center gap-3 bento-wallbar">
-          {wallMeta}
-          <div className="ml-auto flex items-center gap-2">{wallActions}</div>
-        </div>
-      )}
-
       {/* The wall is configured in **files** (`~/.ihub/wall.yaml` + `wall.layout.json`), so two things
           that only exist because of that surface here instead of silently: a hand edit that did not
           survive validation, and a file change that arrived while edit mode was on (applying it
@@ -3401,6 +3366,7 @@ export default function Dashboard({
               inSidebar={Boolean(sidebarEditHost)}
               items={libraryItems}
               onAdd={addFromLibrary}
+              footer={editFooter}
               customizePanel={
                 <PanelCustomize
                   embedded

@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Services</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-2: #f0f2f5;
+  --border: #e2e5ea;
+  --text: #1d232b;
+  --text-2: #4d5866;
+  --text-3: #7a8491;
+  --accent: #2f6fed;
+  --accent-hover: #245fd1;
+  --accent-soft: rgba(47, 111, 237, 0.1);
+  --danger: #d64545;
+  --ok: #1f9d63;
+  --warn-bg: rgba(214, 166, 35, 0.14);
+  --warn-text: #8a6408;
+  --shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+}
+:root[data-theme="dark"] {
+  --bg: #14171c;
+  --surface: #1d222a;
+  --surface-2: #262c36;
+  --border: #313844;
+  --text: #e8ecf2;
+  --text-2: #b4becb;
+  --text-3: #8893a1;
+  --accent: #5b8ff9;
+  --accent-hover: #74a1fa;
+  --accent-soft: rgba(91, 143, 249, 0.16);
+  --danger: #f07171;
+  --ok: #4cc38a;
+  --warn-bg: rgba(214, 166, 35, 0.16);
+  --warn-text: #e8c35a;
+  --shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #14171c;
+    --surface: #1d222a;
+    --surface-2: #262c36;
+    --border: #313844;
+    --text: #e8ecf2;
+    --text-2: #b4becb;
+    --text-3: #8893a1;
+    --accent: #5b8ff9;
+    --accent-hover: #74a1fa;
+    --accent-soft: rgba(91, 143, 249, 0.16);
+    --danger: #f07171;
+    --ok: #4cc38a;
+    --warn-bg: rgba(214, 166, 35, 0.16);
+    --warn-text: #e8c35a;
+    --shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 16px 16px 32px;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: default; }
+.wrap { max-width: none; margin: 0; }
+.top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 12px;
+}
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.meta { font-size: 12px; color: var(--text-3); margin-top: 2px; word-break: break-all; }
+.top-actions { display: flex; gap: 8px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); text-decoration: none;
+  transition: background .12s ease, border-color .12s ease;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--surface-2); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+.btn-ghost { border-color: transparent; background: transparent; }
+.btn-ghost:hover { background: var(--surface-2); }
+.btn-danger:hover { color: var(--danger); border-color: var(--danger); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 16px; }
+.tab {
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); font-size: 12px;
+}
+.tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.warnings {
+  list-style: none; margin: 0 0 10px; padding: 8px 12px; border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn-text); font-size: 12px;
+}
+.warnings li + li { margin-top: 3px; }
+.note {
+  margin: 0 0 10px; padding: 8px 12px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text-2); font-size: 12px;
+  word-break: break-word;
+}
+.state { padding: 36px 16px; text-align: center; color: var(--text-3); }
+.state.error { color: var(--danger); }
+.hint { font-size: 11px; color: var(--text-3); margin-top: 4px; }
+.group { margin-bottom: 20px; }
+.group h2 {
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--text-3); margin: 0 0 10px;
+}
+.grid {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.card {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 13px; border-radius: 11px; border: 1px solid var(--border);
+  background: var(--surface);
+}
+.card-top { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.icon-badge {
+  width: 36px; height: 36px; border-radius: 8px; background: var(--surface-2);
+  color: var(--accent); display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; text-transform: uppercase; flex-shrink: 0;
+}
+.card-head-text { min-width: 0; flex: 1; }
+.title-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.title { font-weight: 600; font-size: 13px; word-break: break-word; color: inherit; text-decoration: none; }
+a.title:hover { color: var(--accent); }
+.id-code { font: 10px ui-monospace, SFMono-Regular, monospace; color: var(--text-3); }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.badge {
+  padding: 1px 6px; border-radius: 4px; background: var(--surface-2);
+  color: var(--text-2); font-size: 10px;
+}
+.badge-off {
+  background: var(--warn-bg); color: var(--warn-text); border: 0;
+  padding: 2px 6px; border-radius: 4px; font-size: 10px;
+}
+.subtitle {
+  color: var(--text-3); font-size: 11px; margin-top: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.probe-out {
+  font-size: 11px; color: var(--text-2); background: var(--surface-2);
+  padding: 6px 8px; border-radius: 6px; word-break: break-word;
+}
+.probe-out[data-status="ok"] { border-left: 3px solid var(--ok); }
+.probe-out[data-status="warn"] { border-left: 3px solid var(--warn-text); }
+.probe-out[data-status="alert"], .probe-out[data-error="1"] { border-left: 3px solid var(--danger); }
+.card-actions {
+  display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 4px;
+  border-top: 1px solid var(--border); padding-top: 8px;
+}
+.overlay {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 32px 16px; z-index: 50; overflow-y: auto;
+}
+.overlay[hidden] { display: none; }
+.modal {
+  width: 100%; max-width: 760px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 12px; padding: 20px; box-shadow: var(--shadow);
+}
+.modal h3 { margin: 0 0 14px; font-size: 15px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 560px) { .form-grid { grid-template-columns: 1fr; } }
+.field { display: block; }
+.field-full { grid-column: 1 / -1; }
+.field-label { display: block; font-size: 11px; color: var(--text-3); margin-bottom: 4px; }
+.input {
+  width: 100%; padding: 7px 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+}
+.input:focus { outline: none; border-color: var(--accent); }
+.map-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg); }
+.map-head, .map-row {
+  display: grid; grid-template-columns: 1.2fr 1.2fr 0.7fr 1fr 32px; gap: 6px; align-items: center;
+}
+.map-head { font-size: 11px; color: var(--text-3); margin-bottom: 6px; }
+.map-row { margin-bottom: 6px; }
+.map-row .input { padding: 5px 7px; font-size: 12px; }
+.map-head span:last-child { visibility: hidden; }
+.modal-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+</style>
+<style id="ihub-skin-tokens">
+:root, :root[data-theme="dark"] {
+  --bg: var(--ink-1, #1a1b1e);
+  --surface: var(--ink-2, #1f2126);
+  --surface-2: var(--ink-3, #25282e);
+  --border: var(--ink-line, #2d3139);
+  --text: var(--ink-text, #f6f3ec);
+  --text-2: var(--ink-text-2, #b8b5ad);
+  --text-3: var(--ink-text-3, #a19f98);
+  --accent: var(--ink-accent, #9bb6cc);
+  --accent-hover: var(--ink-accent-text, #9bb6cc);
+  --accent-soft: var(--ink-accent-quiet, #182430);
+  --danger: var(--ink-danger-text, #f58a93);
+  --warn-text: var(--ink-warn-text, #eec25c);
+  --warn-bg: var(--ink-warn-quiet, #2a2315);
+  --ok: var(--ink-ok-text, #5fd8a4);
+}
+:root[data-theme="light"] {
+  --bg: var(--ink-1, #f6f3ec);
+  --surface: var(--ink-2, #fcfbf8);
+  --surface-2: var(--ink-3, #efebe2);
+  --border: var(--ink-line, #dfd9cc);
+  --text: var(--ink-text, #1a1b1e);
+  --text-2: var(--ink-text-2, #4e5158);
+  --text-3: var(--ink-text-3, #575a62);
+  --accent: var(--ink-accent, #1c3b57);
+  --accent-hover: var(--ink-accent-text, #1c3b57);
+  --accent-soft: var(--ink-accent-quiet, #e5edf3);
+  --danger: var(--ink-danger-text, #b91c1c);
+  --warn-text: var(--ink-warn-text, #a16207);
+  --warn-bg: var(--ink-warn-quiet, #fef3c7);
+  --ok: var(--ink-ok-text, #15803d);
+}
+.btn-primary { background: var(--ink-accent-strong, #264e73) !important; border-color: var(--ink-accent-strong, #264e73) !important; color: var(--ink-accent-on, #fff) !important; }
+.btn-primary:hover { background: var(--ink-accent-solid, #1c3b57) !important; border-color: var(--ink-accent-solid, #1c3b57) !important; filter: none !important; }
+html { background: var(--bg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1 id="heading">Services</h1>
+      <div class="meta" id="subtitle"></div>
+    </div>
+    <div class="top-actions">
+      <button type="button" class="btn" data-action="refresh" id="btn-refresh">Refresh</button>
+      <button type="button" class="btn btn-primary" data-action="add" id="btn-add">+ Add</button>
+    </div>
+  </div>
+  <div id="warnings-box"></div>
+  <div id="note-box"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="content"><div class="state">Loading…</div></div>
+</div>
+
+<div class="overlay" id="modal" hidden>
+  <form class="modal" id="entry-form" novalidate>
+    <h3 id="modal-title"></h3>
+    <div class="form-grid">
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.name">Name</span>
+        <input class="input" name="title" required maxlength="40" data-i18n-ph="cards.panel.namePlaceholder" placeholder="Jellyfin">
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.id">id (optional)</span>
+        <input class="input" name="id" maxlength="48" data-i18n-ph="cards.panel.idPlaceholder" placeholder="derived from the name">
+        <span class="hint" data-i18n="cards.panel.idHint">The wall cell is svc.&lt;id&gt;/link.&lt;id&gt;; changing it moves the card</span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.group">Group</span>
+        <input class="input" name="group" list="groups-list" data-i18n-ph="cards.panel.groupPlaceholder" placeholder="Infrastructure">
+        <datalist id="groups-list"></datalist>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.href">Link</span>
+        <input class="input" name="href" placeholder="https://">
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.description">One line</span>
+        <input class="input" name="description">
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.icon">Icon</span>
+        <input class="input" name="icon" data-i18n-ph="cards.panel.iconPlaceholder" placeholder="proxmox.png">
+        <span class="hint" data-i18n="cards.panel.iconHint">A dashboard-icons name (proxmox.png) or an image URL</span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.ping">Reachability (ping)</span>
+        <input class="input" name="ping" data-i18n-ph="cards.panel.pingPlaceholder" placeholder="192.168.1.10:8096">
+        <span class="hint" data-i18n="cards.panel.pingHint">TCP connect — a host, host:port or URL; a certificate does not matter</span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.monitor">URL check (siteMonitor)</span>
+        <input class="input" name="monitor" placeholder="https://">
+        <span class="hint" data-i18n="cards.panel.monitorHint">HTTP status + latency</span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.widgetType">Widget type</span>
+        <input class="input" name="widget_type" list="widget-types" placeholder="proxmox / traefik / adguard / http">
+        <datalist id="widget-types">
+          <option value="proxmox"></option>
+          <option value="traefik"></option>
+          <option value="adguard"></option>
+          <option value="http"></option>
+          <option value="customapi"></option>
+        </datalist>
+        <span class="hint" data-i18n="cards.panel.widgetTypeHint">A preset name (see the docs); leave empty for a plain link</span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="cards.panel.widgetUrl">Widget URL</span>
+        <input class="input" name="widget_url" placeholder="http://192.168.1.10:9000">
+      </label>
+      <div class="field field-full">
+        <span class="field-label" data-i18n="cards.panel.mappings">Mappings</span>
+        <div class="map-box">
+          <div class="map-head">
+            <span data-i18n="cards.panel.mapField">Field</span>
+            <span data-i18n="cards.panel.mapLabel">Label</span>
+            <span data-i18n="cards.panel.mapUnit">Unit</span>
+            <span data-i18n="cards.panel.mapFormat">Format</span>
+            <span>x</span>
+          </div>
+          <div id="map-rows"></div>
+          <button type="button" class="btn btn-sm" data-action="add-mapping" id="btn-add-map">+ Mapping</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button type="submit" class="btn btn-primary" id="btn-save" data-i18n="common.save">Save</button>
+      <button type="button" class="btn" data-action="close-modal" data-i18n="common.cancel">Cancel</button>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var I18N = {
+    'en': {
+      'title': 'Services',
+      'cards.panel.subtitle': '{count} entries · {path}',
+      'cards.panel.add': 'Add',
+      'cards.panel.name': 'Name',
+      'cards.panel.namePlaceholder': 'Jellyfin',
+      'cards.panel.id': 'id (optional)',
+      'cards.panel.idHint': 'The wall cell is svc.<id>/link.<id>; changing it moves the card',
+      'cards.panel.idPlaceholder': 'derived from the name',
+      'cards.panel.group': 'Group',
+      'cards.panel.groupPlaceholder': 'Infrastructure',
+      'cards.panel.href': 'Link',
+      'cards.panel.description': 'One line',
+      'cards.panel.icon': 'Icon',
+      'cards.panel.iconHint': 'A dashboard-icons name (proxmox.png) or an image URL',
+      'cards.panel.iconPlaceholder': 'proxmox.png',
+      'cards.panel.ping': 'Reachability (ping)',
+      'cards.panel.pingHint': 'TCP connect — a host, host:port or URL; a certificate does not matter',
+      'cards.panel.pingPlaceholder': '192.168.1.10:8096',
+      'cards.panel.monitor': 'URL check (siteMonitor)',
+      'cards.panel.monitorHint': 'HTTP status + latency',
+      'cards.panel.widgetType': 'Widget type',
+      'cards.panel.widgetTypeHint': 'A preset name (see the docs); leave empty for a plain link',
+      'cards.panel.widgetUrl': 'Widget URL',
+      'cards.panel.mappings': 'Widget mappings',
+      'cards.panel.mapField': 'Field',
+      'cards.panel.mapLabel': 'Label',
+      'cards.panel.mapUnit': 'Unit',
+      'cards.panel.mapFormat': 'Format',
+      'cards.panel.addMapping': '+ Mapping',
+      'cards.panel.removeMapping': 'Remove mapping',
+      'cards.panel.test': 'Test',
+      'cards.panel.edit': 'Edit',
+      'cards.panel.delete': 'Delete',
+      'cards.panel.deleteAsk': 'Remove {id} from the wall? Its cell disappears; the entry is deleted from the config file.',
+      'cards.panel.saved': 'Saved {id} → {path}',
+      'cards.panel.titleRequired': 'A name is required',
+      'cards.panel.empty': 'Nothing declared yet — use "Add" (or edit the YAML file; it is the same thing).',
+      'cards.panel.noGroup': '(no group)',
+      'cards.panel.badgePing': 'ping',
+      'cards.panel.badgeMonitor': 'monitor',
+      'cards.panel.badgeOff': 'off',
+      'cards.panel.badgeOffEnable': 'Turned off in the file — click to use it on the wall again',
+      'cards.panel.all': 'All',
+      'cards.panel.enable': 'Enable',
+      'cards.panel.disable': 'Disable',
+      'cards.panel.editTitle': 'Edit service',
+      'cards.panel.addTitle': 'Add service',
+      'common.save': 'Save',
+      'common.cancel': 'Cancel',
+      'common.delete': 'Delete',
+      'common.loading': 'Loading…',
+      'common.refresh': 'Refresh'
+    },
+    'zh-CN': {
+      'title': '服务',
+      'cards.panel.subtitle': '{count} 条 · {path}',
+      'cards.panel.add': '添加',
+      'cards.panel.name': '名称',
+      'cards.panel.namePlaceholder': 'Jellyfin',
+      'cards.panel.id': 'id（可选）',
+      'cards.panel.idHint': '墙上的格子是 svc.<id> / link.<id>，改 id 等于换一张卡',
+      'cards.panel.idPlaceholder': '按名称自动生成',
+      'cards.panel.group': '分组',
+      'cards.panel.groupPlaceholder': '基础设施',
+      'cards.panel.href': '链接',
+      'cards.panel.description': '一句话说明',
+      'cards.panel.icon': '图标',
+      'cards.panel.iconHint': 'dashboard-icons 的名字（proxmox.png）或图片 URL',
+      'cards.panel.iconPlaceholder': 'proxmox.png',
+      'cards.panel.ping': '可达性（ping）',
+      'cards.panel.pingHint': 'TCP 连接 —— 主机、host:port 或 URL；证书不影响结果',
+      'cards.panel.pingPlaceholder': '192.168.1.10:8096',
+      'cards.panel.monitor': 'URL 检查（siteMonitor）',
+      'cards.panel.monitorHint': 'HTTP 状态码 + 延迟',
+      'cards.panel.widgetType': 'widget 类型',
+      'cards.panel.widgetTypeHint': '预置类型名（见文档）；留空就是普通链接卡',
+      'cards.panel.widgetUrl': 'widget 地址',
+      'cards.panel.mappings': 'widget 字段映射',
+      'cards.panel.mapField': '字段',
+      'cards.panel.mapLabel': '标签',
+      'cards.panel.mapUnit': '单位',
+      'cards.panel.mapFormat': '格式',
+      'cards.panel.addMapping': '+ 添加映射',
+      'cards.panel.removeMapping': '删除映射',
+      'cards.panel.test': '测试',
+      'cards.panel.edit': '编辑',
+      'cards.panel.delete': '删除',
+      'cards.panel.deleteAsk': '把 {id} 从墙上移除？它的格子会消失，配置里这条也会删掉。',
+      'cards.panel.saved': '已保存 {id} → {path}',
+      'cards.panel.titleRequired': '名称不能为空',
+      'cards.panel.empty': '还没有声明任何条目 —— 点「添加」（或者直接改 YAML，是一回事）。',
+      'cards.panel.noGroup': '（未分组）',
+      'cards.panel.badgePing': 'ping',
+      'cards.panel.badgeMonitor': 'monitor',
+      'cards.panel.badgeOff': '关',
+      'cards.panel.badgeOffEnable': '文件里关掉了（enabled: false）—— 点一下重新上墙',
+      'cards.panel.all': '全部',
+      'cards.panel.enable': '启用',
+      'cards.panel.disable': '停用',
+      'cards.panel.editTitle': '编辑服务',
+      'cards.panel.addTitle': '添加服务',
+      'common.save': '保存',
+      'common.cancel': '取消',
+      'common.delete': '删除',
+      'common.loading': '加载中…',
+      'common.refresh': '刷新'
+    }
+  };
+
+  var _l=(document.documentElement.lang||navigator.language||'en').toLowerCase(); var lang = _l.indexOf('zh') === 0 ? 'zh-CN' : 'en';
+  var state = {
+    groups: [], warnings: [], configPath: '', loading: true, error: '',
+    filter: '__all__', probes: {}, probing: {}, busy: false
+  };
+  var draft = null;
+
+  function t(key, vars) {
+    var table = I18N[lang] || I18N.en;
+    var s = table[key] || I18N.en[key] || key;
+    if (vars) {
+      Object.keys(vars).forEach(function (k) {
+        s = s.split('{' + k + '}').join(String(vars[k]));
+      });
+    }
+    return s;
+  }
+
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeHttpUrl(u) {
+    if (!u || typeof u !== 'string') return '';
+    var trimmed = u.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return '';
+    try {
+      var parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return trimmed;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function applyTheme(theme) {
+    if (theme === 'light' || theme === 'dark') {
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent && window.parent !== window) return;
+    var m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'ihub:theme') applyTheme(m.theme);
+    if (m.type === 'ihub:init') {
+      applyTheme(m.theme);
+      if (m.lang === 'en' || m.lang === 'zh-CN') {
+        lang = m.lang;
+        renderAll();
+      }
+    }
+  });
+
+  function api(path, opts) {
+    opts = opts || {};
+    opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    opts.credentials = 'same-origin';
+    return fetch(path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        if (!res.ok || body.ok === false) {
+          var msg = body.error || body.message || ('HTTP ' + res.status);
+          throw new Error(msg);
+        }
+        return body;
+      });
+    });
+  }
+
+  function entryPayload(d, enabled) {
+    var w0 = (d.widgets && d.widgets[0]) || {};
+    var payload = {
+      id: d.id || '',
+      title: (d.title || '').trim(),
+      group: d.group || '',
+      href: d.href || '',
+      description: d.description || '',
+      icon: d.icon || '',
+      abbr: d.abbr || '',
+      ping: d.ping || '',
+      siteMonitor: d.monitor || '',
+      enabled: enabled
+    };
+    if (w0.type) {
+      var mappings = (w0.mappings || []).filter(function (m) {
+        return m && m.field && m.label;
+      }).map(function (m) {
+        var out = { field: m.field, label: m.label };
+        if (m.unit) out.unit = m.unit;
+        if (m.format) out.format = m.format;
+        return out;
+      });
+      payload.widget = Object.assign({}, w0, {
+        type: w0.type,
+        url: w0.url || '',
+        mappings: mappings
+      });
+    }
+    return payload;
+  }
+
+  function load() {
+    state.loading = true;
+    state.error = '';
+    renderContent();
+    return api('/api/services').then(function (out) {
+      state.groups = Array.isArray(out.groups) ? out.groups : [];
+      state.warnings = Array.isArray(out.warnings) ? out.warnings : [];
+      state.configPath = out.config_path || '';
+    }).catch(function (e) {
+      state.groups = [];
+      state.error = e.message || String(e);
+    }).finally(function () {
+      state.loading = false;
+      renderAll();
+    });
+  }
+
+  function allEntries() {
+    var list = [];
+    state.groups.forEach(function (g) {
+      (g.entries || []).forEach(function (e) { list.push(e); });
+    });
+    return list;
+  }
+
+  function findEntry(id) {
+    var list = allEntries();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return null;
+  }
+
+  function updateEntry(id, patch) {
+    state.groups.forEach(function (g) {
+      (g.entries || []).forEach(function (e, idx) {
+        if (e.id === id) g.entries[idx] = Object.assign({}, e, patch);
+      });
+    });
+  }
+
+  function abbrOf(e) {
+    if (e.abbr && e.abbr.trim()) return e.abbr.trim().slice(0, 4);
+    var title = (e.title || '').trim();
+    return title ? title.slice(0, 2) : '?';
+  }
+
+  function cardHtml(e) {
+    var href = safeHttpUrl(e.href);
+    var off = !e.enabled;
+    var badges = '';
+    if (e.ping) badges += '<span class="badge">' + esc(t('cards.panel.badgePing')) + '</span>';
+    if (e.monitor) badges += '<span class="badge">' + esc(t('cards.panel.badgeMonitor')) + '</span>';
+    (e.widgets || []).forEach(function (w) {
+      if (w && w.type) badges += '<span class="badge">' + esc(w.type) + '</span>';
+    });
+    if (off) {
+      badges += '<button type="button" class="badge-off" data-action="enable" data-id="' + esc(e.id) + '" title="' + esc(t('cards.panel.badgeOffEnable')) + '">' + esc(t('cards.panel.badgeOff')) + '</button>';
+    }
+    var probeHtml = '';
+    if (state.probing[e.id]) {
+      probeHtml = '<div class="probe-out">' + esc(t('common.loading')) + '</div>';
+    } else if (state.probes[e.id]) {
+      var p = state.probes[e.id];
+      probeHtml = '<div class="probe-out" data-status="' + esc(p.status || '') + '"' + (p.error ? ' data-error="1"' : '') + '>' + esc(p.text) + '</div>';
+    }
+
+    return '<div class="card">' +
+      '<div class="card-top">' +
+        '<div class="icon-badge">' + esc(abbrOf(e)) + '</div>' +
+        '<div class="card-head-text">' +
+          '<div class="title-line">' +
+            (href
+              ? '<a class="title" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + esc(e.title) + '</a>'
+              : '<span class="title">' + esc(e.title) + '</span>') +
+            '<code class="id-code">' + esc(e.id) + '</code>' +
+          '</div>' +
+          '<div class="subtitle" title="' + esc(e.description || e.href || '') + '">' + esc(e.description || e.href || '—') + '</div>' +
+          (badges ? '<div class="badges">' + badges + '</div>' : '') +
+        '</div>' +
+      '</div>' +
+      probeHtml +
+      '<div class="card-actions">' +
+        '<button type="button" class="btn btn-sm" data-action="probe" data-id="' + esc(e.id) + '"' + (state.probing[e.id] ? ' disabled' : '') + '>' + esc(t('cards.panel.test')) + '</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-action="toggle" data-id="' + esc(e.id) + '">' + esc(off ? t('cards.panel.enable') : t('cards.panel.disable')) + '</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost" data-action="edit" data-id="' + esc(e.id) + '">' + esc(t('cards.panel.edit')) + '</button>' +
+        '<button type="button" class="btn btn-sm btn-ghost btn-danger" data-action="delete" data-id="' + esc(e.id) + '">' + esc(t('cards.panel.delete')) + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function renderTabs() {
+    var tabs = ['__all__'];
+    state.groups.forEach(function (g) {
+      var name = g.name || '';
+      if (tabs.indexOf(name) < 0) tabs.push(name);
+    });
+    if (tabs.indexOf(state.filter) < 0) state.filter = '__all__';
+    document.getElementById('tabs').innerHTML = tabs.map(function (name) {
+      var label = name === '__all__' ? t('cards.panel.all') : (name || t('cards.panel.noGroup'));
+      return '<button type="button" class="tab' + (state.filter === name ? ' active' : '') + '" data-action="tab" data-group="' + esc(name) + '">' + esc(label) + '</button>';
+    }).join('');
+  }
+
+  function renderContent() {
+    var box = document.getElementById('content');
+    if (state.loading) {
+      box.innerHTML = '<div class="state">' + esc(t('common.loading')) + '</div>';
+      return;
+    }
+    if (state.error) {
+      box.innerHTML = '<div class="state error">' + esc(state.error) + '</div>';
+      return;
+    }
+    if (allEntries().length === 0) {
+      box.innerHTML = '<div class="state">' + esc(t('cards.panel.empty')) + '</div>';
+      return;
+    }
+    var html = '';
+    state.groups.forEach(function (g) {
+      var gname = g.name || '';
+      if (state.filter !== '__all__' && state.filter !== gname) return;
+      html += '<section class="group"><h2>' + esc(gname || t('cards.panel.noGroup')) + '</h2><div class="grid">';
+      (g.entries || []).forEach(function (e) { html += cardHtml(e); });
+      html += '</div></section>';
+    });
+    box.innerHTML = html;
+  }
+
+  function renderAll() {
+    document.title = t('title');
+    document.documentElement.lang = lang;
+    document.getElementById('heading').textContent = t('title');
+    document.getElementById('btn-add').textContent = '+ ' + t('cards.panel.add');
+    document.getElementById('btn-refresh').textContent = t('common.refresh');
+    document.getElementById('btn-add-map').textContent = t('cards.panel.addMapping');
+    document.getElementById('subtitle').textContent = t('cards.panel.subtitle', {
+      count: allEntries().length,
+      path: state.configPath || '…'
+    });
+    document.getElementById('warnings-box').innerHTML = state.warnings.length
+      ? '<ul class="warnings">' + state.warnings.map(function (w) { return '<li>' + esc(w) + '</li>'; }).join('') + '</ul>'
+      : '';
+    document.querySelectorAll('[data-i18n]').forEach(function (el) {
+      el.textContent = t(el.getAttribute('data-i18n'));
+    });
+    document.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
+      el.setAttribute('placeholder', t(el.getAttribute('data-i18n-ph')));
+    });
+    renderTabs();
+    renderContent();
+  }
+
+  function setNote(msg) {
+    document.getElementById('note-box').innerHTML = msg
+      ? '<div class="note">' + esc(msg) + '</div>'
+      : '';
+  }
+
+  function renderMappingRows(mappings) {
+    document.getElementById('map-rows').innerHTML = (mappings || []).map(function (m) {
+      return '<div class="map-row">' +
+        '<input class="input" data-mkey="field" placeholder="cpu" value="' + esc(m.field || '') + '">' +
+        '<input class="input" data-mkey="label" placeholder="CPU" value="' + esc(m.label || '') + '">' +
+        '<input class="input" data-mkey="unit" placeholder="%" value="' + esc(m.unit || '') + '">' +
+        '<input class="input" data-mkey="format" placeholder="{value}" value="' + esc(m.format || '') + '">' +
+        '<button type="button" class="btn btn-sm btn-ghost btn-danger" data-action="remove-mapping" title="' + esc(t('cards.panel.removeMapping')) + '" aria-label="' + esc(t('cards.panel.removeMapping')) + '">×</button>' +
+      '</div>';
+    }).join('');
+  }
+
+  function collectMappings() {
+    var rows = document.querySelectorAll('#map-rows .map-row');
+    var list = [];
+    rows.forEach(function (row) {
+      var item = {};
+      row.querySelectorAll('[data-mkey]').forEach(function (inp) {
+        var k = inp.getAttribute('data-mkey');
+        var v = inp.value.trim();
+        if (v) item[k] = v;
+      });
+      list.push(item);
+    });
+    return list;
+  }
+
+  function openModal(d) {
+    draft = Object.assign({}, d, {
+      widgets: (d.widgets && d.widgets.length)
+        ? [Object.assign({ url: '', mappings: [] }, d.widgets[0], {
+            mappings: (d.widgets[0].mappings || []).map(function (m) { return Object.assign({}, m); })
+          })]
+        : []
+    });
+    var form = document.getElementById('entry-form');
+    function fld(name) { return form.elements.namedItem(name); }
+    var w0 = draft.widgets[0] || {};
+    fld('title').value = draft.title || '';
+    fld('id').value = draft.id || '';
+    fld('group').value = draft.group || '';
+    fld('href').value = draft.href || '';
+    fld('description').value = draft.description || '';
+    fld('icon').value = draft.icon || '';
+    fld('ping').value = draft.ping || '';
+    fld('monitor').value = draft.monitor || '';
+    fld('widget_type').value = w0.type || '';
+    fld('widget_url').value = w0.url || '';
+    renderMappingRows(w0.mappings || []);
+    document.getElementById('groups-list').innerHTML = state.groups.map(function (g) {
+      return '<option value="' + esc(g.name || '') + '"></option>';
+    }).join('');
+    document.getElementById('modal-title').textContent = d.__existing ? t('cards.panel.editTitle') : t('cards.panel.addTitle');
+    setNote('');
+    document.getElementById('modal').hidden = false;
+    fld('title').focus();
+  }
+
+  function closeModal() {
+    draft = null;
+    document.getElementById('modal').hidden = true;
+  }
+
+  function saveEntry(d, enabled) {
+    return api('/api/services', { method: 'POST', body: JSON.stringify(entryPayload(d, enabled)) });
+  }
+
+  document.getElementById('entry-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!draft || state.busy) return;
+    var form = e.target;
+    function fld(name) { return form.elements.namedItem(name); }
+    var w0 = (draft.widgets && draft.widgets[0]) || { type: '', url: '', mappings: [] };
+    var nextW = Object.assign({}, w0, {
+      type: fld('widget_type').value.trim(),
+      url: fld('widget_url').value.trim(),
+      mappings: collectMappings()
+    });
+    var d = Object.assign({}, draft, {
+      id: fld('id').value.trim(),
+      title: fld('title').value,
+      group: fld('group').value,
+      href: fld('href').value.trim(),
+      description: fld('description').value,
+      icon: fld('icon').value.trim(),
+      ping: fld('ping').value.trim(),
+      monitor: fld('monitor').value.trim(),
+      widgets: [nextW]
+    });
+    if (!d.title.trim()) {
+      setNote(t('cards.panel.titleRequired'));
+      fld('title').focus();
+      return;
+    }
+    state.busy = true;
+    var btn = document.getElementById('btn-save');
+    btn.disabled = true;
+    saveEntry(d, d.enabled !== false).then(function (out) {
+      closeModal();
+      setNote(t('cards.panel.saved', { id: out.id, path: out.path }));
+      return load();
+    }).catch(function (err) {
+      setNote(err.message || String(err));
+    }).finally(function () {
+      state.busy = false;
+      btn.disabled = false;
+    });
+  });
+
+  function probeService(id) {
+    state.probing[id] = true;
+    delete state.probes[id];
+    renderContent();
+    return api('/api/services/' + encodeURIComponent(id) + '/probe').then(function (out) {
+      var r = out.result || {};
+      var detail = (r.detail || []).map(function (d) { return d && d.text; }).filter(Boolean).join(' · ');
+      var text = [r.status || '?', r.summary, detail].filter(Boolean).join(' — ');
+      state.probes[id] = { text: text, status: r.status || '' };
+      if (out.card && typeof out.card === 'object') updateEntry(id, out.card);
+    }).catch(function (err) {
+      state.probes[id] = { text: err.message || String(err), status: 'alert', error: true };
+    }).finally(function () {
+      delete state.probing[id];
+      renderContent();
+    });
+  }
+
+  function refreshAll() {
+    setNote('');
+    return load();
+  }
+
+  document.addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-action]');
+    if (!el) return;
+    var action = el.getAttribute('data-action');
+    if (action === 'add') {
+      openModal({ title: '', id: '', group: state.groups[0] ? (state.groups[0].name || '') : '', enabled: true });
+    } else if (action === 'refresh') {
+      refreshAll();
+    } else if (action === 'close-modal') {
+      closeModal();
+    } else if (action === 'tab') {
+      state.filter = el.getAttribute('data-group');
+      renderTabs();
+      renderContent();
+    } else if (action === 'add-mapping') {
+      var current = collectMappings();
+      current.push({ field: '', label: '' });
+      renderMappingRows(current);
+    } else if (action === 'remove-mapping') {
+      var row = el.closest('.map-row');
+      if (row) row.parentNode.removeChild(row);
+    } else if (action === 'edit') {
+      var e = findEntry(el.getAttribute('data-id'));
+      if (e) openModal(Object.assign({}, e, { __existing: true }));
+    } else if (action === 'probe') {
+      probeService(el.getAttribute('data-id'));
+    } else if (action === 'enable' || action === 'toggle') {
+      var target = findEntry(el.getAttribute('data-id'));
+      if (!target || state.busy) return;
+      var nextEnabled = action === 'enable' ? true : !target.enabled;
+      state.busy = true;
+      saveEntry(target, nextEnabled).then(function () {
+        return load();
+      }).catch(function (err) {
+        setNote(err.message || String(err));
+      }).finally(function () { state.busy = false; });
+    } else if (action === 'delete') {
+      var id = el.getAttribute('data-id');
+      if (!window.confirm(t('cards.panel.deleteAsk', { id: id }))) return;
+      api('/api/services/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+        return load();
+      }).catch(function (err) {
+        setNote(err.message || String(err));
+      });
+    }
+  });
+
+  document.getElementById('modal').addEventListener('click', function (ev) {
+    if (ev.target === document.getElementById('modal')) closeModal();
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && !document.getElementById('modal').hidden) closeModal();
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

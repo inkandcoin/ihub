@@ -51,10 +51,10 @@ func RunServer(host string, port int, handler http.Handler) error {
 		Server: application.ServerOptions{
 			Host: host,
 			Port: port,
-			// Allow isolated plugin panel subdomains (<id>.plugins.localhost) on loopback binds.
+			// Allow isolated plugin panel subdomains (<id>.ihub.localhost) on loopback binds.
 			WebSocketOriginPatterns: []string{
-				"*.plugins.localhost",
-				"*.plugins.localhost:*",
+				"*.ihub.localhost",
+				"*.ihub.localhost:*",
 			},
 		},
 		Assets: application.AssetOptions{

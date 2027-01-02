@@ -14,7 +14,7 @@ import type {
 } from '../panelPrefs'
 
 /**
- * Wall-header "Customize" popover: global items only — light/dark, palette, packing mode, paging.
+ * Wall-header "Customize" popover: global items only — light/dark, packing mode, paging.
  *
  * Deliberately no per-cell list. Whether a widget is on the desktop and how big a cell is both
  * already have a direct entry point (edit mode), and duplicating them here gave the same state
@@ -36,7 +36,7 @@ const THEME_OPTIONS: { value: ThemeMode; labelKey: string }[] = [
   { value: 'light', labelKey: 'dashboard.customize.theme.light' },
 ]
 
-/** Palette order + i18n keys; the colours themselves live in theme-skins.css (`data-skin-swatch`) */
+/** Palette order + i18n keys; swatch colours come from theme-skins.css (`data-skin-swatch`) */
 const SKIN_LABEL_KEYS: Record<ThemeSkin, string> = {
   ihub: 'dashboard.customize.skin.ihub',
   moss: 'dashboard.customize.skin.moss',
@@ -61,7 +61,6 @@ const PACKING_OPTIONS: { value: PackingMode; labelKey: string; hintKey: string }
 export interface PanelCustomizeProps {
   prefs: PanelPrefs
   onTheme: (theme: ThemeMode) => void
-  /** Palette on top of the mode: 苔绿 / 赛博朋克 / 潜影 / 朱砂 */
   onSkin: (skin: ThemeSkin) => void
   /** Packing mode (compact / free) */
   onPacking: (packing: PackingMode) => void
@@ -206,13 +205,12 @@ export default function PanelCustomize({
         })}
       </div>
 
-      {/* Palette on top of the mode: a chip per skin, the colour of each chip comes from
-          theme-skins.css so a new skin never means editing this file's styles. */}
+      {/* Palette skin: global look shared with Settings -> Appearance */}
       <div className="flex items-center gap-2 mb-3" data-pref-skins>
         <span className="text-[11px] text-[var(--ink-text-3)] w-14 shrink-0">
           {t('dashboard.customize.skin')}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {SKINS.map((id) => {
             const active = (prefs.skin ?? 'ihub') === id
             return (
@@ -224,7 +222,6 @@ export default function PanelCustomize({
                 title={t(SKIN_LABEL_KEYS[id])}
                 aria-label={t(SKIN_LABEL_KEYS[id])}
                 onClick={() => onSkin(id)}
-                /* inline-flex + items-center：色片是固定 18px 的方框，行内基线对齐会把它顶偏 */
                 className="inline-flex items-center justify-center rounded-full transition-colors"
                 style={{
                   padding: 2,

@@ -103,8 +103,94 @@ svg {
   line-height: 1.5;
 }
 
-.ui-shell--collapsed-sidebar .ui-sidebar {
-  display: none !important;
+.ui-sidebar.ui-sidebar--rail {
+  width: var(--sidebar-w-rail, 56px);
+}
+
+/* ChatGPT 式窄图标栏：顶部 Logo 悬停变为展开侧栏图标 */
+.ui-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: 0 0 12px;
+}
+
+.ui-rail__logo {
+  width: 100%;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--ink-text-2);
+  cursor: pointer;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ui-rail__logo-brand,
+.ui-rail__logo-expand {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.ui-rail__logo-expand {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.ui-rail__logo:hover .ui-rail__logo-brand,
+.ui-rail__logo:focus-visible .ui-rail__logo-brand {
+  opacity: 0;
+  transform: scale(0.85);
+}
+
+.ui-rail__logo:hover .ui-rail__logo-expand,
+.ui-rail__logo:focus-visible .ui-rail__logo-expand {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ui-rail__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.ui-rail__bottom {
+  margin-top: auto;
+}
+
+.ui-rail__btn {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-text-2);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ui-rail__btn:hover {
+  background: var(--ink-2, var(--ink-surface-2));
+  color: var(--ink-text);
+}
+
+.ui-rail__btn[aria-current='page'] {
+  background: var(--ink-2, var(--ink-surface-2));
+  color: var(--ink-text);
 }
 
 .ui-sidebar {
@@ -1182,4 +1268,14 @@ svg {
   height: 14px;
   flex: none;
   color: var(--ink-text-3);
+}
+/* 插件页头里的弱色工具路径标签：不充当大号 <h1> 页面标题，避免与插件自身标题重复 */
+.ui-pagehead__toolcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-text-2);
+  white-space: nowrap;
 }

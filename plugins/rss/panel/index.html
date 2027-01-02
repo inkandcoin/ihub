@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSS</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f4f6f8; --panel: #ffffff; --card: #ffffff; --card-hover: #f8fafc;
+    --line: #dfe4ea; --line-soft: #edf0f4;
+    --text: #14181d; --dim: #5c6773; --faint: #8b96a3;
+    --accent: #0b74c4; --accent-soft: rgba(11, 116, 196, 0.1);
+    --ok: #15803d; --warn: #a16207; --alert: #b91c1c;
+    --err-bg: rgba(185, 28, 28, 0.07); --err-line: rgba(185, 28, 28, 0.35);
+    --warn-bg: rgba(161, 98, 7, 0.08);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1318; --panel: #151b22; --card: #171e27; --card-hover: #1c2530;
+    --line: #29333f; --line-soft: #212a35;
+    --text: #e7eaee; --dim: #96a3b1; --faint: #6e7b89;
+    --accent: #7cc4ff; --accent-soft: rgba(124, 196, 255, 0.13);
+    --ok: #4ade80; --warn: #fbbf24; --alert: #f87171;
+    --err-bg: rgba(248, 113, 113, 0.1); --err-line: rgba(248, 113, 113, 0.35);
+    --warn-bg: rgba(251, 191, 36, 0.1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      color-scheme: dark;
+      --bg: #0f1318; --panel: #151b22; --card: #171e27; --card-hover: #1c2530;
+      --line: #29333f; --line-soft: #212a35;
+      --text: #e7eaee; --dim: #96a3b1; --faint: #6e7b89;
+      --accent: #7cc4ff; --accent-soft: rgba(124, 196, 255, 0.13);
+      --ok: #4ade80; --warn: #fbbf24; --alert: #f87171;
+      --err-bg: rgba(248, 113, 113, 0.1); --err-line: rgba(248, 113, 113, 0.35);
+      --warn-bg: rgba(251, 191, 36, 0.1);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    padding: 16px 16px 32px;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: none; margin: 0; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 9px; margin-right: 4px; }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+    background: linear-gradient(135deg, #f59e0b, #f97316); color: #fff; font-weight: 700; font-size: 15px;
+  }
+  h1 { font-size: 16px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .muted { color: var(--dim); font-size: 12.5px; }
+  .mono { font-family: var(--mono); }
+  .spacer { flex: 1 1 auto; }
+
+  button {
+    font: inherit; font-size: 12.5px; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    transition: border-color .12s, background .12s, opacity .12s;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); background: var(--card-hover); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
+  :root[data-theme="dark"] button.primary { color: #0b1620; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) button.primary { color: #0b1620; }
+  }
+  button.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.06); }
+  button.sm { padding: 3px 9px; font-size: 12px; }
+  button.icon { padding: 4px 7px; }
+  button.danger:hover:not(:disabled) { border-color: var(--alert); color: var(--alert); }
+  button svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .seg button { border: 0; border-radius: 0; background: transparent; padding: 5px 10px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  input {
+    font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  }
+  input::placeholder { color: var(--faint); }
+  input.mono { font-size: 12.5px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 13px 15px; margin-bottom: 12px;
+  }
+  .add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .add-row .url { flex: 1 1 280px; min-width: 200px; }
+  .add-row .title { flex: 0 1 210px; min-width: 150px; }
+  .add-help { color: var(--dim); font-size: 12px; margin-top: 8px; }
+
+  .banner { border-radius: 10px; padding: 10px 13px; margin-bottom: 12px; font-size: 13px; }
+  .banner.err { background: var(--err-bg); border: 1px solid var(--err-line); color: var(--alert); }
+  .banner .hint { display: block; margin-top: 4px; color: var(--dim); font-size: 12px; }
+  .banner.note { background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); color: var(--ok); font-size: 12.5px; padding: 7px 12px; }
+
+  .feed-list { display: flex; flex-direction: column; gap: 9px; }
+  .feed {
+    background: var(--card); border: 1px solid var(--line); border-radius: 11px;
+    padding: 11px 14px;
+  }
+  .feed.has-error { border-color: var(--err-line); }
+  .feed.off .feed-title { color: var(--dim); }
+  .feed-main { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .fav {
+    position: relative; width: 20px; height: 20px; border-radius: 5px; flex: none;
+    background: var(--line-soft); color: var(--dim); font-size: 11px; font-weight: 650;
+    display: grid; place-items: center; overflow: hidden;
+  }
+  .fav img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--card); }
+  .feed-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; }
+  .badge {
+    font-family: var(--mono); font-size: 11px; color: var(--dim);
+    border: 1px solid var(--line); border-radius: 5px; padding: 0 5px;
+  }
+  .meta { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .meta.err-meta { color: var(--alert); }
+  .actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .url-line {
+    font-family: var(--mono); font-size: 12px; color: var(--dim);
+    margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .site-line { color: var(--faint); font-family: inherit; margin-left: 8px; }
+  .feed-hint { color: var(--warn); font-size: 12px; margin-top: 6px; }
+  .edit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  .edit-row .url { flex: 1 1 260px; min-width: 200px; }
+  .edit-row .title { flex: 0 1 190px; min-width: 140px; }
+
+  .items { list-style: none; margin: 10px 0 0; padding: 9px 0 0; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
+  .items li { display: flex; align-items: baseline; gap: 10px; font-size: 13px; min-width: 0; }
+  .items .when { font-family: var(--mono); font-size: 11px; color: var(--faint); flex: none; width: 96px; }
+  .items a { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .items a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  .items .plain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { text-align: center; color: var(--dim); padding: 28px 14px; border: 1px dashed var(--line); border-radius: 12px; }
+  footer { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--faint); font-size: 11.5px; }
+  footer .path { font-family: var(--mono); word-break: break-all; }
+  [hidden] { display: none !important; }
+  @media (max-width: 680px) {
+    body { padding: 12px 12px 28px; }
+    .feed-title { max-width: 100%; }
+    .actions { margin-left: 0; width: 100%; }
+    .items .when { width: auto; }
+  }
+</style>
+<style id="ihub-skin-tokens">
+:root, :root[data-theme="dark"] {
+  --bg: var(--ink-1, #1a1b1e);
+  --line: var(--ink-line, #2d3139);
+  --text: var(--ink-text, #f6f3ec);
+  --accent: var(--ink-accent, #9bb6cc);
+  --accent-soft: var(--ink-accent-quiet, #182430);
+  --panel: var(--ink-2, #1f2126);
+  --card: var(--ink-2, #1f2126);
+  --card-hover: var(--ink-4, #2d3139);
+  --line-soft: var(--ink-line, #2d3139);
+  --dim: var(--ink-text-2, #b8b5ad);
+  --faint: var(--ink-text-3, #a19f98);
+  --ok: var(--ink-ok-text, #5fd8a4);
+  --warn: var(--ink-warn-text, #eec25c);
+  --alert: var(--ink-danger-text, #f58a93);
+}
+:root[data-theme="light"] {
+  --bg: var(--ink-1, #f6f3ec);
+  --line: var(--ink-line, #dfd9cc);
+  --text: var(--ink-text, #1a1b1e);
+  --accent: var(--ink-accent, #1c3b57);
+  --accent-soft: var(--ink-accent-quiet, #e5edf3);
+  --panel: var(--ink-2, #fcfbf8);
+  --card: var(--ink-2, #fcfbf8);
+  --card-hover: var(--ink-4, #e6e1d6);
+  --line-soft: var(--ink-line, #dfd9cc);
+  --dim: var(--ink-text-2, #4e5158);
+  --faint: var(--ink-text-3, #575a62);
+  --ok: var(--ink-ok-text, #15803d);
+  --warn: var(--ink-warn-text, #a16207);
+  --alert: var(--ink-danger-text, #b91c1c);
+}
+button.primary { background: var(--ink-accent-strong, #264e73) !important; border-color: var(--ink-accent-strong, #264e73) !important; color: var(--ink-accent-on, #fff) !important; }
+button.primary:hover { background: var(--ink-accent-solid, #1c3b57) !important; border-color: var(--ink-accent-solid, #1c3b57) !important; filter: none !important; }
+html { background: var(--bg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">⌁</span><h1 id="title">RSS</h1></div>
+    <span class="muted" id="countLabel"></span>
+    <span class="spacer"></span>
+    <div class="seg" role="group" id="modeSeg">
+      <button type="button" id="modeLive" class="on" data-live="true">Live</button>
+      <button type="button" id="modeCache" data-live="false">Cached</button>
+    </div>
+    <button type="button" id="reloadBtn" title="">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+      <span id="reloadLabel">Refresh all</span>
+    </button>
+  </div>
+
+  <section class="card" aria-labelledby="addHeading">
+    <form id="addForm" class="add-row">
+      <input id="newUrl" class="url mono" type="url" autocomplete="off" spellcheck="false" data-rss-new-url>
+      <input id="newTitle" class="title" type="text" autocomplete="off" maxlength="80" data-rss-new-title>
+      <button id="addBtn" class="primary" type="submit" data-rss-add-btn>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span id="addBtnLabel">Add</span>
+      </button>
+    </form>
+    <div class="add-help" id="addHelp"></div>
+  </section>
+
+  <div class="banner err" id="errBanner" role="alert" hidden>
+    <span id="errMsg"></span>
+    <span class="hint" id="errHint" hidden></span>
+  </div>
+  <div class="banner note" id="noteBanner" role="status" hidden></div>
+
+  <div id="emptyState" class="empty" hidden></div>
+  <div id="feeds" class="feed-list"></div>
+
+  <footer id="footer" hidden>
+    <span id="configLabel"></span>
+    <span class="path" id="configPath"></span>
+  </footer>
+</div>
+
+<script>
+const STRINGS = {
+  en: {
+    title: 'RSS feeds',
+    count: '{count} feeds · one wall cell per feed',
+    loading: 'Loading…',
+    live: 'Live',
+    cached: 'Cached',
+    liveTip: 'Fetch fresh content from every feed online',
+    cachedTip: 'Show the last cached results without fetching',
+    refreshAll: 'Refresh all',
+    refreshAllTooltip: 'Re-read every feed (online)',
+    configLabel: 'Config file:',
+    configTooltip: 'Config file: {path} (hand edits take effect too)',
+    urlPlaceholder: 'Feed URL, e.g. https://news.ycombinator.com/rss',
+    urlLabel: 'Feed URL',
+    titlePlaceholder: 'Display name (optional)',
+    titleLabel: 'Display name',
+    reading: 'Reading…',
+    add: 'Add',
+    addHelp: 'RSS or Atom both work. A wrong URL is still saved — the wall will say clearly why it cannot be read.',
+    empty: 'No feeds yet. Paste an RSS URL and a new cell appears on the wall.',
+    readError: 'Cannot read: {message}',
+    itemsMeta: '{count} items · {when}',
+    neverFetched: 'Never fetched',
+    collapse: 'Collapse',
+    preview: 'Preview',
+    previewTooltip: 'Show the latest items from this feed',
+    refreshTooltip: 'Fetch this feed again now',
+    refreshAria: 'Refresh {title}',
+    takeOffWallTooltip: 'Take off the wall (keeps the feed)',
+    putOnWallTooltip: 'Put back on the wall',
+    onWall: 'On wall',
+    offWall: 'Off wall',
+    editTooltip: 'Change URL / display name',
+    editAria: 'Edit {title}',
+    removeTooltip: 'Delete this feed (its cell goes too)',
+    removeAria: 'Delete {title}',
+    removeConfirm: 'Delete feed “{title}”? Its wall cell will be removed too.',
+    saving: 'Saving…',
+    save: 'Save',
+    cancel: 'Cancel',
+    previewEmpty: 'This feed has no items this time',
+    added: 'Added “{title}” · {count} items',
+    savedUnreadable: '“{title}” was saved but cannot be read: {message}',
+    updated: 'Updated “{title}” · {count} items',
+    saveUnreadable: 'Saved, but cannot be read: {message}',
+    toggledOn: '“{title}” is on the wall',
+    toggledOff: '“{title}” was taken off the wall',
+    refreshError: '“{title}” cannot be read: {message}',
+    refreshed: '“{title}” · {count} items',
+    removed: 'Deleted “{title}”',
+    requestFailed: 'Request failed (HTTP {status})',
+    timeout: 'Request timed out after {seconds}s',
+    networkError: 'Network error while contacting the RSS backend',
+  },
+  'zh-CN': {
+    title: 'RSS 订阅',
+    count: '{count} 个源 · 一个源一个信息墙格子',
+    loading: '加载中…',
+    live: '实时',
+    cached: '缓存',
+    liveTip: '联网重新读取所有订阅源的最新内容',
+    cachedTip: '只显示上次缓存的结果，不重新抓取',
+    refreshAll: '全部刷新',
+    refreshAllTooltip: '重新读一遍所有源（联网）',
+    configLabel: '配置文件：',
+    configTooltip: '配置文件：{path}（手改也能生效）',
+    urlPlaceholder: '订阅地址，例如 https://news.ycombinator.com/rss',
+    urlLabel: '订阅地址',
+    titlePlaceholder: '显示名（可选）',
+    titleLabel: '显示名',
+    reading: '读取中…',
+    add: '添加',
+    addHelp: 'RSS / Atom 都行。加错的地址也照样存下来 —— 墙上会把「读不到」的原因说清楚。',
+    empty: '还没有订阅。贴一个 RSS 地址上去，墙上就会多一格。',
+    readError: '读不到：{message}',
+    itemsMeta: '{count} 条 · {when}',
+    neverFetched: '还没抓过',
+    collapse: '收起',
+    preview: '预览',
+    previewTooltip: '看这个源最新的几条',
+    refreshTooltip: '立刻重抓这一条',
+    refreshAria: '刷新 {title}',
+    takeOffWallTooltip: '从信息墙上取下（不删订阅）',
+    putOnWallTooltip: '放回信息墙',
+    onWall: '已上墙',
+    offWall: '未上墙',
+    editTooltip: '改地址 / 显示名',
+    editAria: '编辑 {title}',
+    removeTooltip: '删除这条订阅（格子一起消失）',
+    removeAria: '删除 {title}',
+    removeConfirm: '确定删除订阅「{title}」吗？对应的信息墙格子也会一起删除。',
+    saving: '保存中…',
+    save: '保存',
+    cancel: '取消',
+    previewEmpty: '这个源这次没有条目',
+    added: '已添加「{title}」· {count} 条',
+    savedUnreadable: '{title} 已保存，但读不到：{message}',
+    updated: '已更新「{title}」· {count} 条',
+    saveUnreadable: '已保存，但读不到：{message}',
+    toggledOn: '「{title}」已上墙',
+    toggledOff: '「{title}」已从墙上取下',
+    refreshError: '「{title}」读不到：{message}',
+    refreshed: '「{title}」· {count} 条',
+    removed: '已删除「{title}」',
+    requestFailed: '请求失败（HTTP {status}）',
+    timeout: '请求超时（{seconds} 秒）',
+    networkError: '连接 RSS 后端时发生网络错误',
+  },
+};
+
+var _l=(document.documentElement.lang||navigator.language||'en').toLowerCase(); let lang = _l.indexOf('zh') === 0 ? 'zh-CN' : 'en';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = (key, vars = {}) => {
+  const table = STRINGS[lang] || STRINGS.en;
+  return (table[key] || STRINGS.en[key] || key).replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+};
+
+function safeUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+let feeds = [];
+let configPath = '';
+let loading = true;
+let liveMode = true;
+let errorMsg = '';
+let errorHint = '';
+let noteMsg = '';
+let busy = '';
+let editing = null;
+let preview = null;
+
+async function api(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const method = (options.method || 'GET').toUpperCase();
+  try {
+    const res = await fetch(path, {
+      ...options,
+      headers: {
+        'X-IHub-Locale': lang,
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+      signal: controller.signal,
+    });
+    const body = await res.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      throw Object.assign(new Error(t('requestFailed', { status: res.status })), { hint: '' });
+    }
+    if (!res.ok || body.ok === false) {
+      throw Object.assign(new Error(body.error || t('requestFailed', { status: res.status })), { hint: body.hint || '' });
+    }
+    return body;
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw Object.assign(new Error(t('timeout', { seconds: 30 })), { hint: '' });
+    }
+    if (err instanceof TypeError) {
+      throw Object.assign(new Error(t('networkError')), { hint: err.message || '' });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const postFeed = (payload) => api('/api/rss/feeds', { method: 'POST', body: JSON.stringify(payload) });
+const feedPath = (id) => `/api/rss/feeds/${encodeURIComponent(id)}`;
+
+function fmtWhen(iso) {
+  if (!iso) return '—';
+  return String(iso).slice(5, 16).replace('T', ' ') || '—';
+}
+
+async function load(live = true) {
+  loading = true;
+  liveMode = !!live;
+  errorMsg = '';
+  errorHint = '';
+  render();
+  try {
+    const out = await api(`/api/rss?live=${live ? 'true' : 'false'}`);
+    feeds = Array.isArray(out.feeds) ? out.feeds : [];
+    configPath = out.config_path || '';
+  } catch (err) {
+    feeds = [];
+    errorMsg = err && err.message ? err.message : String(err);
+    errorHint = (err && err.hint) || '';
+  } finally {
+    loading = false;
+    render();
+  }
+}
+
+async function act(key, fn) {
+  busy = key;
+  errorMsg = '';
+  errorHint = '';
+  noteMsg = '';
+  render();
+  try {
+    const msg = await fn();
+    noteMsg = msg || '';
+    await load(false);
+  } catch (err) {
+    errorMsg = err && err.message ? err.message : String(err);
+    errorHint = (err && err.hint) || '';
+  } finally {
+    busy = '';
+    render();
+  }
+}
+
+const add = () => act('add', async () => {
+  const url = $('newUrl').value.trim();
+  const title = $('newTitle').value.trim();
+  if (!url) return '';
+  const out = await postFeed({ url, title });
+  $('newUrl').value = '';
+  $('newTitle').value = '';
+  if (out.feed && out.feed.error) {
+    throw Object.assign(
+      new Error(t('savedUnreadable', { title: out.feed.title, message: out.feed.error.message })),
+      { hint: out.feed.error.hint || '' },
+    );
+  }
+  const f = out.feed || {};
+  return t('added', { title: f.title || title, count: f.items || 0 });
+});
+
+const saveEdit = () => {
+  if (!editing) return Promise.resolve();
+  const id = editing.id;
+  const url = editing.url.trim();
+  const title = editing.title.trim();
+  if (!url) return Promise.resolve();
+  return act('save', async () => {
+    const out = await postFeed({ id, url, title });
+    if (editing && editing.id === id) editing = null;
+    if (out.feed && out.feed.error) {
+      throw Object.assign(
+        new Error(t('saveUnreadable', { message: out.feed.error.message })),
+        { hint: out.feed.error.hint || '' },
+      );
+    }
+    const f = out.feed || {};
+    return t('updated', { title: f.title || title, count: f.items || 0 });
+  });
+};
+
+const toggleFeed = (feed) => act(`toggle:${feed.id}`, async () => {
+  const out = await postFeed({ id: feed.id, url: feed.url, title: feed.title, enabled: !feed.enabled });
+  return out.feed && out.feed.enabled ? t('toggledOn', { title: feed.title }) : t('toggledOff', { title: feed.title });
+});
+
+const refreshFeed = (feed) => act(`refresh:${feed.id}`, async () => {
+  const out = await api(`${feedPath(feed.id)}/refresh`, { method: 'POST' });
+  if (out.feed && out.feed.error) {
+    throw Object.assign(
+      new Error(t('refreshError', { title: feed.title, message: out.feed.error.message })),
+      { hint: out.feed.error.hint || '' },
+    );
+  }
+  return t('refreshed', { title: feed.title, count: (out.feed && out.feed.items) || 0 });
+});
+
+const removeFeed = (feed) => {
+  if (!window.confirm(t('removeConfirm', { title: feed.title }))) return Promise.resolve();
+  return act(`remove:${feed.id}`, async () => {
+    await api(feedPath(feed.id), { method: 'DELETE' });
+    if (preview && preview.id === feed.id) preview = null;
+    if (editing && editing.id === feed.id) editing = null;
+    return t('removed', { title: feed.title });
+  });
+};
+
+const inspectFeed = (feed) => act(`items:${feed.id}`, async () => {
+  if (preview && preview.id === feed.id) {
+    preview = null;
+    return '';
+  }
+  const limit = Number(feed.limit) > 0 ? Number(feed.limit) : 5;
+  const out = await api(`/api/rss/items?feed_id=${encodeURIComponent(feed.id)}&limit=${encodeURIComponent(limit)}`);
+  preview = { id: feed.id, items: Array.isArray(out.items) ? out.items : [] };
+  return '';
+});
+
+const ICONS = {
+  refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>',
+};
+
+function renderStatic() {
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  $('title').textContent = t('title');
+  $('countLabel').textContent = loading ? t('loading') : t('count', { count: feeds.length });
+  $('modeLive').textContent = t('live');
+  $('modeCache').textContent = t('cached');
+  $('modeLive').title = t('liveTip');
+  $('modeCache').title = t('cachedTip');
+  $('modeLive').classList.toggle('on', liveMode);
+  $('modeCache').classList.toggle('on', !liveMode);
+  $('modeLive').disabled = loading || !!busy;
+  $('modeCache').disabled = loading || !!busy;
+  $('reloadLabel').textContent = t('refreshAll');
+  $('reloadBtn').title = t('refreshAllTooltip');
+  $('reloadBtn').disabled = loading || !!busy;
+
+  $('newUrl').placeholder = t('urlPlaceholder');
+  $('newUrl').setAttribute('aria-label', t('urlLabel'));
+  $('newTitle').placeholder = t('titlePlaceholder');
+  $('newTitle').setAttribute('aria-label', t('titleLabel'));
+  $('addBtnLabel').textContent = busy === 'add' ? t('reading') : t('add');
+  $('addBtn').disabled = !!busy || !$('newUrl').value.trim();
+  $('addHelp').textContent = t('addHelp');
+
+  $('errBanner').hidden = !errorMsg;
+  $('errMsg').textContent = errorMsg;
+  $('errHint').hidden = !errorHint;
+  $('errHint').textContent = errorHint;
+  $('noteBanner').hidden = !!errorMsg || !noteMsg;
+  $('noteBanner').textContent = noteMsg;
+
+  $('emptyState').hidden = loading || feeds.length > 0 || !!errorMsg;
+  $('emptyState').textContent = t('empty');
+
+  $('footer').hidden = !configPath;
+  $('configLabel').textContent = t('configLabel');
+  $('configPath').textContent = configPath;
+  $('footer').title = configPath ? t('configTooltip', { path: configPath }) : '';
+}
+
+function renderFeed(feed) {
+  const fid = esc(feed.id);
+  const title = esc(feed.title || feed.id);
+  const hasError = !!feed.error;
+  const dotClass = hasError ? 'warn' : feed.enabled ? 'ok' : '';
+  const initial = esc(String(feed.title || feed.id || 'R').trim().charAt(0).toUpperCase() || 'R');
+  const favUrl = `/api/rss/favicon/${encodeURIComponent(feed.id)}`;
+  const metaText = hasError
+    ? t('readError', { message: (feed.error && feed.error.message) || '' })
+    : Number(feed.items) > 0
+      ? t('itemsMeta', { count: feed.items, when: fmtWhen(feed.fetched_at) })
+      : t('neverFetched');
+  const isOpen = preview && preview.id === feed.id;
+  const isEditing = editing && editing.id === feed.id;
+  const dis = busy ? ' disabled' : '';
+
+  let html = `<div class="feed${hasError ? ' has-error' : ''}${feed.enabled ? '' : ' off'}" data-rss-feed="${fid}">
+    <div class="feed-main">
+      <span class="dot ${dotClass}" aria-hidden="true"></span>
+      <span class="fav" aria-hidden="true">${initial}<img src="${esc(favUrl)}" alt="" data-fav loading="lazy"></span>
+      <span class="feed-title" title="${title}">${title}</span>
+      <span class="badge">${fid}</span>
+      <span class="meta${hasError ? ' err-meta' : ''}">${esc(metaText)}</span>
+      <span class="actions">
+        <button type="button" class="sm" data-act="preview" data-id="${fid}" title="${esc(t('previewTooltip'))}" data-rss-preview="${fid}"${hasError || dis ? ' disabled' : ''}>${isOpen ? esc(t('collapse')) : esc(t('preview'))}</button>
+        <button type="button" class="icon" data-act="refresh" data-id="${fid}" title="${esc(t('refreshTooltip'))}" aria-label="${esc(t('refreshAria', { title: feed.title }))}"${dis}>${ICONS.refresh}</button>
+        <button type="button" class="sm" data-act="toggle" data-id="${fid}" title="${esc(feed.enabled ? t('takeOffWallTooltip') : t('putOnWallTooltip'))}" data-rss-toggle="${fid}"${dis}>${feed.enabled ? esc(t('onWall')) : esc(t('offWall'))}</button>
+        <button type="button" class="icon" data-act="edit" data-id="${fid}" title="${esc(t('editTooltip'))}" aria-label="${esc(t('editAria', { title: feed.title }))}" data-rss-edit="${fid}">${ICONS.edit}</button>
+        <button type="button" class="icon danger" data-act="remove" data-id="${fid}" title="${esc(t('removeTooltip'))}" aria-label="${esc(t('removeAria', { title: feed.title }))}" data-rss-remove="${fid}"${dis}>${ICONS.trash}</button>
+      </span>
+    </div>`;
+
+  if (isEditing) {
+    html += `<div class="edit-row" data-rss-edit-form="${fid}">
+      <input class="url mono" type="url" data-edit-field="url" value="${esc(editing.url)}" aria-label="${esc(t('urlLabel'))}" autocomplete="off" spellcheck="false">
+      <input class="title" type="text" data-edit-field="title" value="${esc(editing.title)}" aria-label="${esc(t('titleLabel'))}" autocomplete="off">
+      <button type="button" class="primary sm" data-act="save-edit" data-id="${fid}"${busy || !editing.url.trim() ? ' disabled' : ''}>${busy === 'save' ? esc(t('saving')) : esc(t('save'))}</button>
+      <button type="button" class="sm" data-act="cancel-edit" data-id="${fid}">${esc(t('cancel'))}</button>
+    </div>`;
+  } else {
+    const site = feed.site ? `<span class="site-line">${esc(feed.site)}</span>` : '';
+    html += `<div class="url-line" title="${esc(feed.url)}">${esc(feed.url)}${site}</div>`;
+  }
+
+  if (hasError && feed.error && feed.error.hint) {
+    html += `<div class="feed-hint">${esc(feed.error.hint)}</div>`;
+  }
+
+  if (isOpen) {
+    const items = preview.items;
+    html += `<ul class="items">`;
+    if (!items.length) {
+      html += `<li class="muted">${esc(t('previewEmpty'))}</li>`;
+    } else {
+      for (const item of items) {
+        const href = safeUrl(item.href);
+        const label = esc(item.title || item.href || '—');
+        const link = href
+          ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer" title="${esc(href)}">${label}</a>`
+          : `<span class="plain">${label}</span>`;
+        html += `<li><span class="when">${esc(item.published_text || '—')}</span>${link}</li>`;
+      }
+    }
+    html += `</ul>`;
+  }
+
+  return html + '</div>';
+}
+
+function render() {
+  renderStatic();
+  const box = $('feeds');
+  box.innerHTML = feeds.map(renderFeed).join('');
+  box.querySelectorAll('img[data-fav]').forEach((img) => {
+    img.addEventListener('error', () => { img.style.display = 'none'; });
+  });
+}
+
+$('addForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!$('newUrl').value.trim() || busy) return;
+  void add();
+});
+$('newUrl').addEventListener('input', renderStatic);
+$('newUrl').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && $('newUrl').value.trim() && !busy) {
+    e.preventDefault();
+    void add();
+  }
+});
+$('reloadBtn').addEventListener('click', () => { if (!busy) void load(true); });
+$('modeLive').addEventListener('click', () => { if (!loading && !busy) void load(true); });
+$('modeCache').addEventListener('click', () => { if (!loading && !busy) void load(false); });
+
+$('feeds').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const feed = feeds.find((f) => f.id === id);
+  const actName = btn.dataset.act;
+  if (actName === 'save-edit') { void saveEdit(); return; }
+  if (actName === 'cancel-edit') { editing = null; render(); return; }
+  if (actName === 'edit') {
+    if (!feed) return;
+    editing = (editing && editing.id === feed.id)
+      ? null
+      : { id: feed.id, url: feed.url, title: feed.title };
+    render();
+    return;
+  }
+  if (!feed || busy) return;
+  if (actName === 'preview') void inspectFeed(feed);
+  else if (actName === 'refresh') void refreshFeed(feed);
+  else if (actName === 'toggle') void toggleFeed(feed);
+  else if (actName === 'remove') void removeFeed(feed);
+});
+
+$('feeds').addEventListener('input', (e) => {
+  const field = e.target.dataset && e.target.dataset.editField;
+  if (!field || !editing) return;
+  editing[field] = e.target.value;
+  const row = e.target.closest('.edit-row');
+  const saveBtn = row && row.querySelector('button[data-act="save-edit"]');
+  if (saveBtn) saveBtn.disabled = !!busy || !editing.url.trim();
+});
+
+$('feeds').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('input[data-edit-field]') && !busy && editing && editing.url.trim()) {
+    e.preventDefault();
+    void saveEdit();
+  }
+});
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+}
+function applyLang(code) {
+  if (code !== 'en' && code !== 'zh-CN') return;
+  if (code === lang) return;
+  lang = code;
+  render();
+}
+window.addEventListener('message', (e) => {
+  if (e.source !== window.parent) return;
+  const m = e.data;
+  if (!m || typeof m !== 'object') return;
+  if (m.type === 'ihub:theme') applyTheme(m.theme);
+  if (m.type === 'ihub:init') {
+    applyTheme(m.theme);
+    if (m.lang) applyLang(m.lang);
+  }
+});
+
+document.documentElement.lang = lang;
+render();
+void load(true);
+</script>
+</body>
+</html>

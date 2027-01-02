@@ -118,11 +118,11 @@ func TestMainIndexAndPluginPanelLanguageHeaders(t *testing.T) {
 		t.Fatalf("link lang-demo plugin failed: %v", err)
 	}
 
-	panelRec := get("http://lang-demo.plugins.localhost:8790/")
+	panelRec := get("http://lang-demo.ihub.localhost:8790/")
 	if panelRec.Code != http.StatusOK {
 		t.Fatalf("panel status %d: %s", panelRec.Code, panelRec.Body.String())
 	}
-	if panelRec.Header().Get("Content-Language") != "zh-CN" || !strings.Contains(panelRec.Body.String(), `<html lang="zh-CN">`) {
+	if panelRec.Header().Get("Content-Language") != "zh-CN" || !strings.Contains(string(htmlTagRe.Find(panelRec.Body.Bytes())), `lang="zh-CN"`) {
 		t.Fatalf("panel HTML lang not localized: %v %s", panelRec.Header(), panelRec.Body.String())
 	}
 	if panelRec.Header().Get("Content-Security-Policy") == "" {
@@ -130,8 +130,40 @@ func TestMainIndexAndPluginPanelLanguageHeaders(t *testing.T) {
 	}
 
 	// Plugin static JS keeps JS content-type and is not rewritten
-	jsRec := get("http://lang-demo.plugins.localhost:8790/app.js")
+	jsRec := get("http://lang-demo.ihub.localhost:8790/app.js")
 	if jsRec.Code != http.StatusOK || strings.Contains(jsRec.Body.String(), "<html") {
 		t.Fatalf("plugin JS asset altered: %d %s", jsRec.Code, jsRec.Body.String())
+	}
+}
+
+func TestPluginThemeBridgeAndInitialDataTheme(t *testing.T) {
+	raw := []byte(`<!doctype html><html lang="zh-CN"><head><title>x</title></head><body>hi</body></html>`)
+	out := setHTMLThemeAttr(raw, "dark")
+	if !strings.Contains(string(out), `data-theme="dark"`) {
+		t.Fatalf("expected data-theme=dark injected, got %s", out)
+	}
+	// Re-apply with light replaces dark instead of duplicating attributes.
+	out2 := setHTMLThemeAttr(out, "light")
+	if strings.Count(string(out2), "data-theme=") != 1 || !strings.Contains(string(out2), `data-theme="light"`) {
+		t.Fatalf("expected single data-theme=light after replace, got %s", out2)
+	}
+
+	b1 := injectThemeBridge(out2)
+	b2 := injectThemeBridge(b1)
+	if strings.Count(string(b2), `id="ihub-theme-bridge"`) != 1 {
+		t.Fatalf("theme bridge script must be injected once, got %d", strings.Count(string(b2), `id="ihub-theme-bridge"`))
+	}
+	if !strings.Contains(string(b2), "style.setProperty") || !strings.Contains(string(b2), "</script></head>") {
+		t.Fatalf("bridge script must set CSS variables before </head>")
+	}
+}
+
+func TestStandaloneShellHTMLTitleEscaping(t *testing.T) {
+	out := string(standaloneShellHTML("zh-CN", "light", "/?embed=1", `行情 <b>x</b> · ihub`))
+	if !strings.Contains(out, `<title>行情 &lt;b&gt;x&lt;/b&gt; · ihub</title>`) {
+		t.Fatalf("standalone shell title must be HTML-escaped, got %s", out)
+	}
+	if !strings.Contains(out, `max-width:1320px`) {
+		t.Fatalf("standalone shell must use 1320px canvas")
 	}
 }
