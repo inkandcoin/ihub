@@ -959,7 +959,21 @@ export default function Launcher({
       const resolved = apiUrl(rawPanel)
       const href = resolved.startsWith('http') ? resolved : `${window.location.origin}${resolved}`
       void api
-        .openExternalUrl(href)
+        .openExternalUrl(href, { reuse: true })
+        .then(() => {
+          if (isNativeLauncherView()) onClose?.()
+        })
+        .catch(() => {})
+    },
+    [onClose],
+  )
+
+  const openInWorkbenchFrame = useCallback(
+    (toolId: string) => {
+      if (!toolId) return
+      const href = toolId === 'dashboard' ? apiUrl('/') : apiUrl('/?tool=' + encodeURIComponent(toolId))
+      void api
+        .openExternalUrl(href, { reuse: true, reuseWorkbench: true })
         .then(() => {
           if (isNativeLauncherView()) onClose?.()
         })
@@ -989,8 +1003,9 @@ export default function Launcher({
     [resultPanelUrl, openPanelInBrowser],
   )
 
-  // ⌘O opens the full panel straight in the browser (never the workbench SPA); when a
-  // `render: "list"` result is open, ↑↓ / Enter / ⌘O drive that result list directly.
+  // ⌘O opens the tool in the workbench framework (reusing one workbench tab); Enter opens the
+  // shell-less standalone panel (reusing that tool's single tab). When a `render: "list"` result is
+  // open, ↑↓ / Enter / ⌘O drive that result list directly.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (suspendedRef.current || e.defaultPrevented) return
@@ -1001,7 +1016,7 @@ export default function Launcher({
         if (composingRef.current) return
         if (stageToolRef.current) {
           e.preventDefault()
-          openPanelInBrowser(stageToolRef.current.panel || stageToolRef.current.quick_panel || '')
+          openInWorkbenchFrame(stageToolRef.current.id)
           return
         }
         if (listResultItems) {
@@ -1014,20 +1029,22 @@ export default function Launcher({
         if (result) {
           if (resultPanelUrl) {
             e.preventDefault()
-            openPanelInBrowser(resultPanelUrl)
+            const tid = commands.find((c) => resultPanelUrl.includes(c.tool))?.tool || ''
+            if (tid) openInWorkbenchFrame(tid)
+            else openPanelInBrowser(resultPanelUrl)
           }
           return
         }
         const item = matchedItems[selectedIndex]
-        const panel =
+        const toolId =
           item?.type === 'builtin_tool'
-            ? item.tool.panel || item.commandEntry?.panel || ''
+            ? item.tool.id
             : item?.type === 'command'
-              ? item.command.panel || ''
+              ? item.command.tool
               : ''
-        if (panel) {
+        if (toolId) {
           e.preventDefault()
-          openPanelInBrowser(panel)
+          openInWorkbenchFrame(toolId)
         }
         return
       }
@@ -1060,6 +1077,8 @@ export default function Launcher({
     selectedIndex,
     activateListItem,
     openPanelInBrowser,
+    openInWorkbenchFrame,
+    commands,
   ])
 
   /** Open a tool's full page on its own clean panel_url (never the sidebar workbench). */

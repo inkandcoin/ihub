@@ -539,10 +539,10 @@ export const api = {
       plugins_running: number
     }>('/api/health', {}, { timeoutMs: 5_000 }),
   commands: () => request<{ ok: boolean; commands: LauncherCommandEntry[] }>('/api/commands'),
-  openExternalUrl: (url: string) =>
-    request<{ ok: boolean; target?: string }>('/api/window/open', {
+  openExternalUrl: (url: string, opts?: { reuse?: boolean; reuseWorkbench?: boolean }) =>
+    request<{ ok: boolean; target?: string; reused?: boolean }>('/api/window/open', {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, reuse: opts?.reuse ?? false, reuseWorkbench: opts?.reuseWorkbench ?? false }),
     }),
   runCommand: (payload: { command: string; sub?: string; argv: string[] }) =>
     request<{ ok: boolean; result: CommandRunResult }>(

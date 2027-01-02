@@ -197,7 +197,7 @@ export default function Settings({ onBack, initialTab = 'general', onTabChange }
       if (t?.tools) {
         const map: Record<string, string> = {}
         for (const item of t.tools) {
-          if (item.icon) map[item.id] = item.icon
+          { const ic = item.app_icon || item.icon; if (ic) map[item.id] = ic }
         }
         setToolIcons(map)
       }
@@ -223,7 +223,7 @@ export default function Settings({ onBack, initialTab = 'general', onTabChange }
         if (t?.tools) {
           const map: Record<string, string> = {}
           for (const item of t.tools) {
-            if (item.icon) map[item.id] = item.icon
+            { const ic = item.app_icon || item.icon; if (ic) map[item.id] = ic }
           }
           setToolIcons(map)
         }

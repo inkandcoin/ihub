@@ -489,9 +489,11 @@ func NewHandler(deps Dependencies) http.Handler {
 
 	api.HandleFunc("POST /api/window/open", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Tool string `json:"tool"`
-			Path string `json:"path"`
-			URL  string `json:"url"`
+			Tool           string `json:"tool"`
+			Path           string `json:"path"`
+			URL            string `json:"url"`
+			Reuse          bool   `json:"reuse"`
+			ReuseWorkbench bool   `json:"reuseWorkbench"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -502,8 +504,13 @@ func NewHandler(deps Dependencies) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		launcher.OpenExternalURL(target)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target})
+		reused := false
+		if body.Reuse {
+			reused = launcher.OpenOrFocusURL(target, body.ReuseWorkbench)
+		} else {
+			launcher.OpenExternalURL(target)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "target": target, "reused": reused})
 	})
 
 	api.HandleFunc("POST /api/window/open-wall", func(w http.ResponseWriter, r *http.Request) {
@@ -730,6 +737,27 @@ func NewHandler(deps Dependencies) http.Handler {
 	// Top-level dispatcher: intercept <id>.ihub.localhost first so isolated plugin origins
 	// NEVER reach host /api/* routes!
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Read-only theme/skin tokens for standalone direct pages (not under /api/ so subdomain proxy never swallows it).
+		if r.URL.Path == "/__ihub/theme" {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", "GET")
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
+			theme := cfg.Wall.Theme
+			if theme != "light" {
+				theme = "dark"
+			}
+			skin := cfg.Wall.Skin
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{
+				"theme": theme,
+				"skin":  skin,
+				"css":   hostInkTokensCSS(theme, skin),
+			})
+			return
+		}
 		if pluginID, ok := extractPluginSubdomain(r.Host); ok {
 			sub := strings.TrimPrefix(r.URL.Path, "/")
 			servePluginRequest(w, r, deps, pluginID, sub)

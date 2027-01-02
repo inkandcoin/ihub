@@ -1280,126 +1280,171 @@ svg {
   white-space: nowrap;
 }
 
-/* Solution 2: icon rail shows all host tools; current plugin's context navigation sits beside it */
-.ui-rail__group {
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding-bottom: 6px;
-}
-
-.ui-rail__group::-webkit-scrollbar {
-  display: none;
-}
-
-.ui-rail__btn[aria-current='page'] {
-  background: var(--ink-accent-quiet);
-  color: var(--ink-accent-text);
-  box-shadow: inset 2px 0 0 var(--ink-accent);
-}
-
-.ui-subsidebar {
-  width: 232px;
-  flex: none;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--ink-0);
-  border-right: 1px solid var(--ink-line);
-}
-
-.ui-subsidebar__head {
-  height: 52px;
+/* Top slim tool-switching bar: replaces left host sidebar */
+.ui-tooltopbar {
+  height: 38px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--ink-0);
   border-bottom: 1px solid var(--ink-line);
+  position: relative;
+  z-index: 30;
 }
 
-.ui-subsidebar__title-wrap {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+.ui-tooltopbar__switchwrap {
+  position: relative;
   min-width: 0;
-  flex: 1;
 }
 
-.ui-subsidebar__title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ui-subsidebar__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-2);
-}
-
-.ui-subsidebar__group + .ui-subsidebar__group {
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--ink-line);
-}
-
-.ui-subsidebar__label-group {
-  padding: 4px var(--space-2) 4px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ui-subsidebar__item {
+.ui-tooltopbar__switch {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ui-tooltopbar__switch:hover,
+.ui-tooltopbar__switch[aria-expanded='true'] {
+  background: var(--ink-3);
+  border-color: var(--ink-line);
+}
+
+.ui-toolmenu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  width: 272px;
+  max-height: min(68vh, 540px);
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-1);
+  border: 1px solid var(--ink-line-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  padding: 8px;
+  z-index: 90;
+}
+
+.ui-toolmenu__search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-bottom: 6px;
+  border: 1px solid var(--ink-line-strong);
+  border-radius: var(--radius);
+  background: var(--ink-2);
+}
+
+.ui-toolmenu__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-text);
+  font-size: 12.5px;
+}
+
+.ui-toolmenu__list {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ui-toolmenu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  min-height: 30px;
-  padding: 4px var(--space-2);
+  height: 32px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
   color: var(--ink-text-2);
-  font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
-.ui-subsidebar__item:hover {
+.ui-toolmenu__item:hover {
   background: var(--ink-3);
   color: var(--ink-text);
 }
 
-.ui-subsidebar__item.is-active {
+.ui-toolmenu__item.is-active {
   background: var(--ink-accent-quiet);
   color: var(--ink-text);
   font-weight: 500;
 }
 
-.ui-subsidebar__label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ui-tooltopbar__launcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-text-2);
+  font-size: 12px;
+  cursor: pointer;
 }
 
-.ui-subsidebar__badge {
-  flex: none;
-  font-size: 10.5px;
+.ui-tooltopbar__launcher:hover {
+  background: var(--ink-3);
+  color: var(--ink-text);
+}
+
+.ui-tooltopbar__kbd {
+  font-size: 10px;
   color: var(--ink-text-3);
+  font-family: inherit;
+}
+
+.ui-tooltopbar__brand {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ui-tooltopbar__brand:hover {
+  background: var(--ink-3);
+}
+
+.ui-tooltopbar__mark {
+  width: 19px;
+  height: 19px;
+}
+
+.ui-tooltopbar__brandname {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
 }

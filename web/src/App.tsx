@@ -42,7 +42,7 @@ import {
 } from './panelPrefs'
 import { useI18n } from './i18n'
 import { buildThemeMessage } from './themeBridge'
-import { parseSubNavModel, buildSubNavSelectMessage, type SubNavModel } from './subNavBridge'
+import { matchScore } from './searchUtils'
 import { apiUrl } from './backendUrl'
 import { moveRegionToPage } from './wallGroups'
 
@@ -93,8 +93,9 @@ export default function App() {
   })
   const panelIframeRef = useRef<HTMLIFrameElement>(null)
   const [panelFrameLayout, setPanelFrameLayout] = useState<{ mode: 'flow' | 'app'; height?: number; bg?: string } | null>(null)
-  const [subNavModels, setSubNavModels] = useState<Record<string, SubNavModel>>({})
-  const [panelLoadedNonce, setPanelLoadedNonce] = useState(0)
+  const [toolMenuOpen, setToolMenuOpen] = useState(false)
+  const [toolMenuQuery, setToolMenuQuery] = useState('')
+  const toolMenuRef = useRef<HTMLDivElement>(null)
   const [launcherSubTool, setLauncherSubTool] = useState<string | null>(null)
   const [nativeLauncherPinned, setNativeLauncherPinned] = useState(false)
   const [webLauncherOpen, setWebLauncherOpen] = useState(false)
@@ -297,9 +298,6 @@ export default function App() {
           const bg = typeof data.bg === 'string' ? data.bg : undefined
           setPanelFrameLayout((prev) => (prev && prev.mode === 'flow' && prev.height === h && prev.bg === bg ? prev : { mode: 'flow', height: h, bg }))
         }
-      } else if (data.type === 'ihb:subnav-model') {
-        const model = parseSubNavModel(data)
-        if (model) setSubNavModels((prev) => ({ ...prev, [activeToolId]: model }))
       }
     }
     window.addEventListener('message', onMessage)
@@ -513,24 +511,25 @@ export default function App() {
   const isPluginCanvasView =
     viewMode === 'workbench' && (activeToolId === 'clipboard' || Boolean(activeTool?.panel))
 
-  const postToActivePanel = useCallback(
-    (payload: Record<string, unknown>) => {
-      const frame = panelIframeRef.current
-      if (!frame?.contentWindow || !activeTool?.panel) return
-      try {
-        frame.contentWindow.postMessage(payload, new URL(activeTool.panel, window.location.origin).origin)
-      } catch {
-        /* ignore */
-      }
-    },
-    [activeTool?.panel],
-  )
-
-  const subNavHostMode = effectiveSidebarCollapsed && !isDashboardEditing && isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
+  // Close the top-bar tool switcher menu on outside click or Escape.
   useEffect(() => {
-    if (subNavHostMode) postToActivePanel({ type: 'ihb:subnav-attach' })
-    else postToActivePanel({ type: 'ihb:subnav-detach' })
-  }, [subNavHostMode, activeToolId, panelLoadedNonce, postToActivePanel])
+    if (!toolMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (!toolMenuRef.current?.contains(e.target as Node)) setToolMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setToolMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [toolMenuOpen])
 
 
   const webLauncherOverlay = webLauncherOpen ? (
@@ -682,11 +681,16 @@ export default function App() {
   }
 
   const isIframePanelView = isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
-  const activeSubNavModel = subNavHostMode ? subNavModels[activeToolId] : undefined
-  const showSubSidebar = Boolean(activeSubNavModel && activeSubNavModel.groups.length > 0)
+  const panelSwitchLabel = isWallTool ? t('app.desktop') : activeTool?.name ?? appName
+  const menuToolsFiltered = tools
+    .filter((tool) => tool.id !== 'dashboard')
+    .map((tool) => ({ tool, score: matchScore(`${tool.name} ${tool.id}`, toolMenuQuery) }))
+    .filter((entry) => entry.score > 0 || !toolMenuQuery.trim())
+    .sort((a, b) => b.score - a.score)
+    .map((entry) => entry.tool)
   const panelFullBleed = activeToolId === 'music' || activeToolId === 'markets'
   const panelFlowMode = isIframePanelView && panelFrameLayout?.mode !== 'app'
-  const panelFlowHeight = panelFlowMode ? Math.max(Math.round(window.innerHeight), panelFrameLayout?.height ?? 0) : undefined
+  const panelFlowHeight = panelFlowMode ? Math.max(Math.round(window.innerHeight) - 38, panelFrameLayout?.height ?? 0) : undefined
 
   return (
     <div
@@ -694,278 +698,28 @@ export default function App() {
       data-workbench
       style={{ background: 'var(--ink-0)', color: 'var(--ink-text)', height: '100vh' }}
     >
-      {/* Unified sidebar: navigation normally, or Component Library + Customize drawer when editing the wall. */}
-      {effectiveSidebarCollapsed ? (
-        <aside className="ui-sidebar ui-sidebar--rail" aria-label={t('app.navMain')}>
-          <div className="ui-rail">
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              className="ui-rail__logo"
-              title={t('app.expandSidebarTooltip')}
-              aria-label={t('app.expandSidebar')}
-            >
-              <span className="ui-rail__logo-brand">
-                <BrandMark className="ui-sidebar__mark" />
-              </span>
-              <span className="ui-rail__logo-expand" aria-hidden="true">
-                <Icon name="sidebar" size={18} />
-              </span>
-            </button>
-            <div className="ui-rail__group">
-              <button
-                type="button"
-                onClick={openWebLauncher}
-                className="ui-rail__btn"
-                title={t('app.launcherTooltip')}
-                aria-label={t('app.launcher')}
-              >
-                <Icon name="search" size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectTool('dashboard')}
-                className="ui-rail__btn"
-                aria-current={isWallTool ? 'page' : undefined}
-                title={t('app.desktopTooltip')}
-                aria-label={t('app.desktop')}
-              >
-                <ToolIcon icon="dashboard" fallback="home" size={18} />
-              </button>
-              {tools
-                .filter((tool) => tool.id !== 'dashboard')
-                .map((tool) => {
-                  const active = viewMode === 'workbench' && activeToolId === tool.id
-                  return (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      onClick={() => handleSelectTool(tool.id)}
-                      className="ui-rail__btn"
-                      aria-current={active ? 'page' : undefined}
-                      title={tool.name}
-                      aria-label={tool.name}
-                    >
-                      <ToolIcon icon={tool.icon} fallback="plugin" size={18} />
-                    </button>
-                  )
-                })}
-            </div>
-            <div className="ui-rail__bottom">
-              {isWallTool && (
-                <button
-                  type="button"
-                  data-edit-trigger
-                  onClick={() => {
-                    setCustomizeOpen(false)
-                    setEditMode(true)
-                  }}
-                  className="ui-rail__btn"
-                  title={t('dashboard.editTooltip')}
-                  aria-label={t('dashboard.edit')}
-                >
-                  <Icon name="edit" size={16} />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setViewMode('settings')}
-                className="ui-rail__btn"
-                title={t('app.settingsTooltip')}
-                aria-label={t('app.settings')}
-              >
-                <Icon name="settings" size={18} />
-              </button>
-            </div>
-          </div>
-        </aside>
-      ) : (
-        <aside
-          className="ui-sidebar"
-          data-edit-sidebar={isDashboardEditing ? '1' : undefined}
-          aria-label={t('app.navMain')}
-        >
+      {/* Left sidebar is retired in favor of the top switcher bar; shown only as wall edit drawer host. */}
+      {isDashboardEditing && (
+        <aside className="ui-sidebar" data-edit-sidebar="1" aria-label={t('app.navMain')}>
           <div className="ui-sidebar__brand flex items-center justify-between">
             <div className="flex items-center gap-2 min-w-0">
               <BrandMark className="ui-sidebar__mark shrink-0" />
               <span className="ui-sidebar__name truncate">{appName}</span>
             </div>
-            {!isDashboardEditing && (
-              <button
-                type="button"
-                onClick={toggleSidebar}
-                className="ui-btn ui-btn--ghost ui-btn--icon text-[var(--ink-text-3)] hover:text-[var(--ink-text)] shrink-0"
-                title={t('app.collapseSidebarTooltip')}
-                aria-label={t('app.collapseSidebar')}
-              >
-                <Icon name="sidebar" size={15} />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setEditMode(false)
+                setCustomizeOpen(false)
+              }}
+              className="ui-btn ui-btn--ghost ui-btn--icon"
+              title={t('dashboard.done')}
+              aria-label={t('dashboard.done')}
+            >
+              <Icon name="close" size={15} />
+            </button>
           </div>
-
-          {/* Edit-mode drawer portal host: occupies the full sidebar body, never at the bottom of nav. */}
-          <div
-            ref={setSidebarEditHost}
-            className={isDashboardEditing ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'}
-          />
-
-          {!isDashboardEditing && (
-            <>
-              <div className="ui-sidebar__body">
-                <div className="space-y-0.5 pb-2">
-                  <button
-                    type="button"
-                    onClick={openWebLauncher}
-                    className="ui-nav__item"
-                    title={t('app.launcherTooltip')}
-                  >
-                    <Icon name="search" className="ui-nav__icon" size={16} />
-                    <span className="ui-nav__label">{t('app.launcher')}</span>
-                    <kbd className="ui-kbd ui-nav__kbd">⌘K</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('settings')}
-                    className="ui-nav__item"
-                    title={t('app.settingsTooltip')}
-                  >
-                    <Icon name="settings" className="ui-nav__icon" size={16} />
-                    <span className="ui-nav__label">{t('app.settings')}</span>
-                    <kbd className="ui-kbd ui-nav__kbd">⌘,</kbd>
-                  </button>
-                </div>
-
-                <div className="border-t border-[var(--ink-line)] pt-2 space-y-0.5">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectTool('dashboard')}
-                      aria-current={isWallTool ? 'page' : undefined}
-                      className="ui-nav__item flex-1 min-w-0"
-                      title={t('app.desktopTooltip')}
-                    >
-                      <ToolIcon icon="dashboard" fallback="home" size={16} />
-                      <span className="ui-nav__label">{t('app.desktop')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-edit-trigger
-                      onClick={() => {
-                        handleSelectTool('dashboard')
-                        setCustomizeOpen(false)
-                        setEditMode(true)
-                      }}
-                      className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7 shrink-0 text-[var(--ink-text-3)] hover:text-[var(--ink-text)]"
-                      title={t('dashboard.editTooltip')}
-                      aria-label={t('dashboard.edit')}
-                    >
-                      <Icon name="edit" size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                <nav className="pt-1" aria-label={t('app.tools')}>
-                  <div className="ui-nav__group">{t('app.tools')}</div>
-                  <div className="space-y-0.5">
-                    {tools
-                      .filter((tool) => tool.id !== 'dashboard')
-                      .map((tool) => {
-                        const active = viewMode === 'workbench' && activeToolId === tool.id
-                        return (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            onClick={() => handleSelectTool(tool.id)}
-                            aria-current={active ? 'page' : undefined}
-                            title={`${tool.name} · ${tool.status}`}
-                            className="ui-nav__item"
-                          >
-                            <ToolIcon icon={tool.icon} fallback="plugin" size={16} />
-                            <span className="ui-nav__label">{tool.name}</span>
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-1.5 rounded-full shrink-0"
-                              style={{ background: active ? 'var(--ink-accent)' : 'var(--ink-4)' }}
-                            />
-                          </button>
-                        )
-                      })}
-                  </div>
-                </nav>
-              </div>
-
-              <div className="ui-sidebar__foot">
-                <span className="ui-mono truncate" title={`${t('app.hotkeyTooltip') || ''}`}>
-                  {formatHotkey(hotkey)}
-                </span>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
-                    className="ui-btn ui-btn--ghost ui-btn--icon h-6 w-6"
-                    title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
-                    aria-label={t('app.toggleTheme')}
-                  >
-                    <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
-                      setLang(next)
-                      void settingsApi.set('ui_language', next)
-                    }}
-                    className="ui-btn ui-btn--ghost text-[11px] px-1.5 py-0.5 shrink-0"
-                    title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
-                  >
-                    {lang === 'zh-CN' ? 'EN' : '中文'}
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-        </aside>
-      )}
-
-      {showSubSidebar && activeSubNavModel && (
-        <aside className="ui-subsidebar" aria-label={activeSubNavModel.title || activeTool?.name || 'Navigation'}>
-          <div className="ui-subsidebar__head">
-            <div className="ui-subsidebar__title-wrap">
-              <ToolIcon icon={activeTool?.icon ?? 'plugin'} fallback="plugin" size={15} />
-              <span className="ui-subsidebar__title">{activeSubNavModel.title || activeTool?.name}</span>
-            </div>
-            {activeSubNavModel.settingsId && (
-              <button
-                type="button"
-                className="ui-btn ui-btn--ghost ui-btn--icon h-6 w-6 shrink-0 text-[var(--ink-text-3)]"
-                title={t('app.settings')}
-                aria-label={t('app.settings')}
-                onClick={() => postToActivePanel(buildSubNavSelectMessage(activeSubNavModel.settingsId ?? ''))}
-              >
-                <Icon name="settings" size={14} />
-              </button>
-            )}
-          </div>
-          <div className="ui-subsidebar__body">
-            {activeSubNavModel.groups.map((group, gi) => (
-              <div key={gi} className="ui-subsidebar__group">
-                {group.label && <div className="ui-subsidebar__label-group">{group.label}</div>}
-                {group.items.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`ui-subsidebar__item${item.active ? ' is-active' : ''}`}
-                    aria-current={item.active ? 'page' : undefined}
-                    title={item.label}
-                    onClick={() => postToActivePanel(buildSubNavSelectMessage(item.id))}
-                  >
-                    <span className="ui-subsidebar__label">{item.label}</span>
-                    {item.badge && <span className="ui-subsidebar__badge">{item.badge}</span>}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
+          <div ref={setSidebarEditHost} className="flex-1 min-h-0 flex flex-col overflow-hidden" />
         </aside>
       )}
 
@@ -977,6 +731,148 @@ export default function App() {
         data-sidebar-collapsed={effectiveSidebarCollapsed ? '' : undefined}
         data-plugin-canvas={isPluginCanvasView ? '' : undefined}
       >
+        <div className="ui-tooltopbar">
+          <button
+            type="button"
+            className="ui-tooltopbar__brand"
+            onClick={() => handleSelectTool('dashboard')}
+            title={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
+            aria-label={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
+          >
+            <BrandMark className="ui-tooltopbar__mark" />
+            <span className="ui-tooltopbar__brandname">{appName}</span>
+          </button>
+          <div className="ui-tooltopbar__actions flex items-center gap-1">
+            <button
+              type="button"
+              className="ui-tooltopbar__launcher"
+              onClick={openWebLauncher}
+              title={`${t('app.launcherTooltip')} (${formatHotkey(hotkey)})`}
+            >
+              <Icon name="search" size={13} />
+              <span>{lang === 'zh-CN' ? '启动器' : 'Launcher'}</span>
+              <kbd className="ui-tooltopbar__kbd">⌘K</kbd>
+            </button>
+            {activeTool?.panel && (
+              <button
+                type="button"
+                onClick={openActiveToolStandalone}
+                className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+                title={t('app.openStandalone')}
+                aria-label={t('app.openStandalone')}
+              >
+                <Icon name="arrowUpRight" size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+              className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+              title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
+              aria-label={t('app.toggleTheme')}
+            >
+              <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
+                setLang(next)
+                void settingsApi.set('ui_language', next)
+              }}
+              className="ui-btn ui-btn--ghost text-[11px] px-1.5 h-7 shrink-0"
+              title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
+            >
+              {lang === 'zh-CN' ? 'EN' : '中文'}
+            </button>
+            <div className="ui-tooltopbar__switchwrap" ref={toolMenuRef}>
+              <button
+                type="button"
+                className="ui-tooltopbar__switch"
+                onClick={() => {
+                  setToolMenuOpen((o) => !o)
+                  setToolMenuQuery('')
+                }}
+                aria-expanded={toolMenuOpen}
+                aria-haspopup="menu"
+                title={`${lang === 'zh-CN' ? '应用列表 · 切换工具' : 'App list · Switch tool'}（${panelSwitchLabel}）`}
+                aria-label={lang === 'zh-CN' ? '应用列表' : 'App list'}
+              >
+                <Icon name="grid" size={17} />
+              </button>
+              {toolMenuOpen && (
+                <div className="ui-toolmenu" role="menu" aria-label={lang === 'zh-CN' ? '切换工具' : 'Switch tool'}>
+                  <div className="ui-toolmenu__search">
+                    <Icon name="search" size={13} className="text-[var(--ink-text-3)] shrink-0" />
+                    <input
+                      type="text"
+                      value={toolMenuQuery}
+                      onChange={(e) => setToolMenuQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          const first = e.currentTarget.closest('.ui-toolmenu')?.querySelector<HTMLButtonElement>('.ui-toolmenu__item')
+                          first?.click()
+                        }
+                      }}
+                      placeholder={lang === 'zh-CN' ? '搜索工具（名称 / 拼音）…' : 'Filter tools (name / pinyin)…'}
+                      autoFocus
+                    />
+                  </div>
+                  <div className="ui-toolmenu__list">
+                    {(!toolMenuQuery.trim() || matchScore(`${t('app.desktop')} dashboard`, toolMenuQuery) > 0) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`ui-toolmenu__item${isWallTool ? ' is-active' : ''}`}
+                        onClick={() => {
+                          handleSelectTool('dashboard')
+                          setToolMenuOpen(false)
+                          setToolMenuQuery('')
+                        }}
+                      >
+                        <ToolIcon icon="dashboard" fallback="home" size={15} />
+                        <span>{t('app.desktop')}</span>
+                      </button>
+                    )}
+                    {menuToolsFiltered.map((tool) => {
+                      const active = viewMode === 'workbench' && activeToolId === tool.id
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="menuitem"
+                          className={`ui-toolmenu__item${active ? ' is-active' : ''}`}
+                          onClick={() => {
+                            handleSelectTool(tool.id)
+                            setToolMenuOpen(false)
+                            setToolMenuQuery('')
+                          }}
+                        >
+                          <ToolIcon icon={tool.app_icon || tool.icon} fallback="plugin" size={15} />
+                          <span className="truncate">{tool.name}</span>
+                        </button>
+                      )
+                    })}
+                    {menuToolsFiltered.length === 0 && (
+                      <div className="px-2 py-3 text-center text-xs text-[var(--ink-text-3)]">
+                        {lang === 'zh-CN' ? '没有匹配的工具' : 'No matching tools'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setViewMode('settings')}
+              className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+              title={t('app.settingsTooltip')}
+              aria-label={t('app.settings')}
+            >
+              <Icon name="settings" size={14} />
+            </button>
+          </div>
+        </div>
         {!isPluginCanvasView && !isWallTool && (
         <header className="ui-pagehead">
           {effectiveSidebarCollapsed && (
@@ -1062,7 +958,6 @@ export default function App() {
                     title={activeTool.name}
                     onLoad={(e) => {
                       postPanelTheme()
-                      setPanelLoadedNonce((n) => n + 1)
                       try {
                         const frameSrc = e.currentTarget.src
                         const origin = new URL(frameSrc, window.location.origin).origin
@@ -1072,6 +967,7 @@ export default function App() {
                       }
                     }}
                     className="tool-panel-frame"
+                    scrolling={panelFlowMode ? 'no' : undefined}
                     style={panelFlowHeight ? { height: `${panelFlowHeight}px`, flex: 'none' } : undefined}
                   />
                 </div>
