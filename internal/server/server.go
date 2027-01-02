@@ -1129,14 +1129,9 @@ func servePluginRequest(w http.ResponseWriter, r *http.Request, deps Dependencie
 	w.Header().Set("Content-Security-Policy", plugin.PanelCSP())
 	w.Header().Set("Cache-Control", "no-store")
 	lang := normalizeHTMLLang(locale)
-	// Top-level browser tabs opened on the plugin root URL get a slim chromeless frame shell served
-	// on this same plugin origin: address bar stays http://<id>.ihub.localhost:<port>/ and inner
-	// plugin HTML runs inside a real <iframe> (Sec-Fetch-Dest: iframe + embed=1 skips the shell).
-	if (sub == "" || sub == "index.html") && strings.HasSuffix(strings.ToLower(filePath), ".html") && wantsStandaloneShell(r) {
-		innerSrc := "/?embed=1"
-		if strings.HasPrefix(r.URL.Path, "/plugins/") {
-			innerSrc = "/plugins/" + id + "/panel/?embed=1"
-		}
+	// Top-level browser tabs opened on the plugin root URL get plugin HTML directly (no iframe shell),
+	// with host theme tokens pre-injected so first paint already uses the active skin.
+	if (sub == "" || sub == "index.html") && strings.HasSuffix(strings.ToLower(filePath), ".html") && wantsDirectPanelDocument(r) {
 		pluginTitle := id
 		for _, info := range deps.Plugins.List(locale, requestBaseURL(r)) {
 			if info.ID == id {
@@ -1148,10 +1143,12 @@ func servePluginRequest(w http.ResponseWriter, r *http.Request, deps Dependencie
 		if appBrand == "" {
 			appBrand = "ihub"
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Language", lang)
-		_, _ = w.Write(standaloneShellHTML(lang, cfg.Wall.Theme, innerSrc, pluginTitle+" · "+appBrand))
-		return
+		if raw, err := os.ReadFile(filePath); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Language", lang)
+			_, _ = w.Write(renderDirectStandaloneHTML(raw, cfg.Wall.Theme, cfg.Wall.Skin, pluginTitle+" · "+appBrand, lang))
+			return
+		}
 	}
 	servePluginPanelFile(w, r, filePath, normalizeHTMLLang(locale), cfg.Wall.Theme)
 }

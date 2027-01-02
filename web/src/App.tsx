@@ -42,6 +42,7 @@ import {
 } from './panelPrefs'
 import { useI18n } from './i18n'
 import { buildThemeMessage } from './themeBridge'
+import { parseSubNavModel, buildSubNavSelectMessage, type SubNavModel } from './subNavBridge'
 import { apiUrl } from './backendUrl'
 import { moveRegionToPage } from './wallGroups'
 
@@ -92,6 +93,8 @@ export default function App() {
   })
   const panelIframeRef = useRef<HTMLIFrameElement>(null)
   const [panelFrameLayout, setPanelFrameLayout] = useState<{ mode: 'flow' | 'app'; height?: number; bg?: string } | null>(null)
+  const [subNavModels, setSubNavModels] = useState<Record<string, SubNavModel>>({})
+  const [panelLoadedNonce, setPanelLoadedNonce] = useState(0)
   const [launcherSubTool, setLauncherSubTool] = useState<string | null>(null)
   const [nativeLauncherPinned, setNativeLauncherPinned] = useState(false)
   const [webLauncherOpen, setWebLauncherOpen] = useState(false)
@@ -272,7 +275,7 @@ export default function App() {
     postPanelTheme()
   }, [postPanelTheme, activeToolId, viewMode])
 
-  // Panels can request a fresh theme on boot via `ihub:theme-ready` or report layout for outer scroll.
+  // Panels can request a fresh theme on boot, report layout for outer scroll, or publish sub-navigation.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const frame = panelIframeRef.current
@@ -282,11 +285,11 @@ export default function App() {
       if (data.type === 'ihub:theme-ready') {
         postPanelTheme()
         try {
-          frame.contentWindow?.postMessage({ type: 'ihub:measure' }, new URL(frame.src, window.location.origin).origin)
+          frame.contentWindow?.postMessage({ type: 'ihb:measure' }, new URL(frame.src, window.location.origin).origin)
         } catch {
           /* ignore */
         }
-      } else if (data.type === 'ihub:panel-layout') {
+      } else if (data.type === 'ihb:panel-layout') {
         if (data.mode === 'app') {
           setPanelFrameLayout({ mode: 'app' })
         } else if (data.mode === 'flow' && typeof data.height === 'number' && Number.isFinite(data.height) && data.height >= 160 && data.height <= 200000) {
@@ -294,11 +297,14 @@ export default function App() {
           const bg = typeof data.bg === 'string' ? data.bg : undefined
           setPanelFrameLayout((prev) => (prev && prev.mode === 'flow' && prev.height === h && prev.bg === bg ? prev : { mode: 'flow', height: h, bg }))
         }
+      } else if (data.type === 'ihb:subnav-model') {
+        const model = parseSubNavModel(data)
+        if (model) setSubNavModels((prev) => ({ ...prev, [activeToolId]: model }))
       }
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [postPanelTheme])
+  }, [postPanelTheme, activeToolId])
 
   const openWebLauncher = useCallback(() => {
     setLauncherNonce((n) => n + 1)
@@ -507,6 +513,26 @@ export default function App() {
   const isPluginCanvasView =
     viewMode === 'workbench' && (activeToolId === 'clipboard' || Boolean(activeTool?.panel))
 
+  const postToActivePanel = useCallback(
+    (payload: Record<string, unknown>) => {
+      const frame = panelIframeRef.current
+      if (!frame?.contentWindow || !activeTool?.panel) return
+      try {
+        frame.contentWindow.postMessage(payload, new URL(activeTool.panel, window.location.origin).origin)
+      } catch {
+        /* ignore */
+      }
+    },
+    [activeTool?.panel],
+  )
+
+  const subNavHostMode = effectiveSidebarCollapsed && !isDashboardEditing && isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
+  useEffect(() => {
+    if (subNavHostMode) postToActivePanel({ type: 'ihb:subnav-attach' })
+    else postToActivePanel({ type: 'ihb:subnav-detach' })
+  }, [subNavHostMode, activeToolId, panelLoadedNonce, postToActivePanel])
+
+
   const webLauncherOverlay = webLauncherOpen ? (
         <div
           className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-black/40 backdrop-blur-[2px]"
@@ -656,8 +682,11 @@ export default function App() {
   }
 
   const isIframePanelView = isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
+  const activeSubNavModel = subNavHostMode ? subNavModels[activeToolId] : undefined
+  const showSubSidebar = Boolean(activeSubNavModel && activeSubNavModel.groups.length > 0)
+  const panelFullBleed = activeToolId === 'music' || activeToolId === 'markets'
   const panelFlowMode = isIframePanelView && panelFrameLayout?.mode !== 'app'
-  const panelFlowHeight = panelFlowMode ? (panelFrameLayout?.height ?? Math.max(720, Math.round(window.innerHeight * 0.92))) : undefined
+  const panelFlowHeight = panelFlowMode ? Math.max(Math.round(window.innerHeight), panelFrameLayout?.height ?? 0) : undefined
 
   return (
     <div
@@ -703,22 +732,41 @@ export default function App() {
               >
                 <ToolIcon icon="dashboard" fallback="home" size={18} />
               </button>
-              <button
-                type="button"
-                data-edit-trigger
-                onClick={() => {
-                  handleSelectTool('dashboard')
-                  setCustomizeOpen(false)
-                  setEditMode(true)
-                }}
-                className="ui-rail__btn"
-                title={t('dashboard.editTooltip')}
-                aria-label={t('dashboard.edit')}
-              >
-                <Icon name="edit" size={16} />
-              </button>
+              {tools
+                .filter((tool) => tool.id !== 'dashboard')
+                .map((tool) => {
+                  const active = viewMode === 'workbench' && activeToolId === tool.id
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => handleSelectTool(tool.id)}
+                      className="ui-rail__btn"
+                      aria-current={active ? 'page' : undefined}
+                      title={tool.name}
+                      aria-label={tool.name}
+                    >
+                      <ToolIcon icon={tool.icon} fallback="plugin" size={18} />
+                    </button>
+                  )
+                })}
             </div>
             <div className="ui-rail__bottom">
+              {isWallTool && (
+                <button
+                  type="button"
+                  data-edit-trigger
+                  onClick={() => {
+                    setCustomizeOpen(false)
+                    setEditMode(true)
+                  }}
+                  className="ui-rail__btn"
+                  title={t('dashboard.editTooltip')}
+                  aria-label={t('dashboard.edit')}
+                >
+                  <Icon name="edit" size={16} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewMode('settings')}
@@ -879,6 +927,48 @@ export default function App() {
         </aside>
       )}
 
+      {showSubSidebar && activeSubNavModel && (
+        <aside className="ui-subsidebar" aria-label={activeSubNavModel.title || activeTool?.name || 'Navigation'}>
+          <div className="ui-subsidebar__head">
+            <div className="ui-subsidebar__title-wrap">
+              <ToolIcon icon={activeTool?.icon ?? 'plugin'} fallback="plugin" size={15} />
+              <span className="ui-subsidebar__title">{activeSubNavModel.title || activeTool?.name}</span>
+            </div>
+            {activeSubNavModel.settingsId && (
+              <button
+                type="button"
+                className="ui-btn ui-btn--ghost ui-btn--icon h-6 w-6 shrink-0 text-[var(--ink-text-3)]"
+                title={t('app.settings')}
+                aria-label={t('app.settings')}
+                onClick={() => postToActivePanel(buildSubNavSelectMessage(activeSubNavModel.settingsId ?? ''))}
+              >
+                <Icon name="settings" size={14} />
+              </button>
+            )}
+          </div>
+          <div className="ui-subsidebar__body">
+            {activeSubNavModel.groups.map((group, gi) => (
+              <div key={gi} className="ui-subsidebar__group">
+                {group.label && <div className="ui-subsidebar__label-group">{group.label}</div>}
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`ui-subsidebar__item${item.active ? ' is-active' : ''}`}
+                    aria-current={item.active ? 'page' : undefined}
+                    title={item.label}
+                    onClick={() => postToActivePanel(buildSubNavSelectMessage(item.id))}
+                  >
+                    <span className="ui-subsidebar__label">{item.label}</span>
+                    {item.badge && <span className="ui-subsidebar__badge">{item.badge}</span>}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </aside>
+      )}
+
       {/* Main content area: legacy pagehead + scrollable page body. */}
       <main
         className="ui-main"
@@ -954,9 +1044,7 @@ export default function App() {
             className={
               !isIframePanelView
                 ? 'ui-plugin-stage'
-                : panelFlowMode
-                  ? 'ui-plugin-stage ui-plugin-stage--flow'
-                  : 'ui-plugin-stage ui-plugin-stage--app'
+                : `${panelFlowMode ? 'ui-plugin-stage ui-plugin-stage--flow' : 'ui-plugin-stage ui-plugin-stage--app'}${panelFullBleed ? ' ui-plugin-stage--wide' : ''}`
             }
             style={isIframePanelView && panelFrameLayout?.bg ? { background: panelFrameLayout.bg } : undefined}
           >
@@ -966,7 +1054,7 @@ export default function App() {
                   <ClipboardPanel />
                 </div>
               ) : activeTool?.panel ? (
-                <div className={panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}>
+                <div className={`${panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}${panelFullBleed ? ' ui-plugin-canvas--wide' : ''}`}>
                   <iframe
                     key={activeTool.id}
                     ref={panelIframeRef}
@@ -974,6 +1062,7 @@ export default function App() {
                     title={activeTool.name}
                     onLoad={(e) => {
                       postPanelTheme()
+                      setPanelLoadedNonce((n) => n + 1)
                       try {
                         const frameSrc = e.currentTarget.src
                         const origin = new URL(frameSrc, window.location.origin).origin

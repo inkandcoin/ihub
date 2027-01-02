@@ -158,12 +158,46 @@ func TestPluginThemeBridgeAndInitialDataTheme(t *testing.T) {
 	}
 }
 
-func TestStandaloneShellHTMLTitleEscaping(t *testing.T) {
-	out := string(standaloneShellHTML("zh-CN", "light", "/?embed=1", `行情 <b>x</b> · ihub`))
+func TestDirectStandaloneTitleEscaping(t *testing.T) {
+	out := string(renderDirectStandaloneHTML([]byte("<html><head><title>old</title></head><body>hi</body></html>"), "light", "moss", `行情 <b>x</b> · ihub`, "zh-CN"))
 	if !strings.Contains(out, `<title>行情 &lt;b&gt;x&lt;/b&gt; · ihub</title>`) {
 		t.Fatalf("standalone shell title must be HTML-escaped, got %s", out)
 	}
-	if !strings.Contains(out, `max-width:1320px`) {
-		t.Fatalf("standalone shell must use 1320px canvas")
+	if !strings.Contains(out, `data-theme="light"`) || !strings.Contains(out, `data-skin="moss"`) {
+		t.Fatalf("expected theme and skin attributes, got %s", out)
+	}
+}
+
+func TestDirectStandaloneRendering(t *testing.T) {
+	raw := []byte(`<!doctype html><html lang="zh-CN"><head><title>Old</title></head><body><div>x</div></body></html>`)
+	out := string(renderDirectStandaloneHTML(raw, "light", "sublucis", `书签 <b>x</b> · ihub`, "zh-CN"))
+	if strings.Contains(out, "<iframe") || strings.Contains(out, "ihub-shell") {
+		t.Fatalf("direct standalone must not contain iframe shell: %s", out)
+	}
+	if !strings.Contains(out, `<html lang="zh-CN" data-theme="light" data-skin="sublucis">`) && !strings.Contains(out, `data-theme="light"`) || !strings.Contains(out, `data-skin="sublucis"`) {
+		t.Fatalf("missing theme/skin attrs: %s", out[:300])
+	}
+	if !strings.Contains(out, "<title>书签 &lt;b&gt;x&lt;/b&gt; · ihub</title>") {
+		t.Fatalf("title not replaced/escaped: %s", out[:300])
+	}
+	if !strings.Contains(out, `id="ihub-host-tokens"`) || !strings.Contains(out, "--ink-1:") {
+		t.Fatalf("host tokens missing: %s", out)
+	}
+	tokens := hostInkTokensCSS("dark", "moss")
+	if !strings.Contains(tokens, "--ink-bg") && !strings.Contains(tokens, "--ink-1:") {
+		t.Fatalf("expected moss dark ink tokens, got %s", tokens)
+	}
+
+}
+
+func TestWantsDirectPanelDocument(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "http://links.ihub.localhost:8790/", nil)
+	r.Header.Set("Sec-Fetch-Dest", "document")
+	if !wantsDirectPanelDocument(r) {
+		t.Fatal("top-level document request should render direct panel")
+	}
+	r.Header.Set("Sec-Fetch-Dest", "iframe")
+	if wantsDirectPanelDocument(r) {
+		t.Fatal("iframe request must not trigger direct top-level document")
 	}
 }

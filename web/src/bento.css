@@ -748,7 +748,7 @@
 
 /* 桌面画布：宽度上限与左右内缩**一处定义**，页头对齐也从这两个变量算，不各写一份 */
 .ui-main[data-wall-tool] {
-  --wall-canvas: 1320px;
+  --wall-canvas: none;
   --wall-inset: var(--bento-pad-x);
 }
 
@@ -772,11 +772,7 @@
    上一版用 clamp(20px, 3.5vw, 48px) 只是「大致接近」：画布上限提到 1320 之后，1440 这类常见
    宽度上展开 = 1134 / 收起 = 1320，整面墙缩一档（实测）。
    窗口窄到留白会吃掉墙本身时（< 1024）就不留了：那时「宽度恒定」的代价比抖动更大。 */
-@media (min-width: 1024px) {
-  .ui-main[data-wall-tool][data-wall-page] {
-    --wall-inset: calc(var(--bento-pad-x) + (var(--sidebar-w) - var(--sidebar-w-rail, 56px)) / 2);
-  }
-}
+
 
 .ui-main[data-wall-tool] .tool-page[data-tool-page='dashboard'] {
   padding-inline: var(--wall-inset, var(--bento-pad-x));
@@ -788,15 +784,11 @@
    使两态可用画布宽度同为 W - 296px（>=1024px 时启用，避免窄屏留白吃掉内容），
    与信息墙画布规则保持一致。 */
 .ui-main {
-  --wall-canvas: 1320px;
+  --wall-canvas: none;
   --wall-inset: var(--bento-pad-x, 20px);
 }
 
-@media (min-width: 1024px) {
-  .ui-main[data-sidebar-collapsed] {
-    --wall-inset: calc(var(--bento-pad-x, 20px) + (var(--sidebar-w, 256px) - var(--sidebar-w-rail, 56px)) / 2);
-  }
-}
+
 
 
 
@@ -823,10 +815,10 @@
 .ui-plugin-canvas--flow {
   flex: 0 0 auto;
   min-height: 100%;
-  max-width: var(--wall-canvas, 1320px);
-  margin-left: auto;
-  margin-right: auto;
-  padding: var(--bento-pad-y, 16px) var(--wall-inset, var(--bento-pad-x, 20px)) 32px;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -843,11 +835,23 @@
   margin-right: 0;
 }
 
+/* 全宽工作台插件（music / markets）：不受 1320px 画布上限限制，铺满主内容区宽度 */
+.ui-plugin-stage--wide {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.ui-plugin-canvas--wide {
+  max-width: none !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
 .ui-plugin-canvas {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
-  max-width: var(--wall-canvas, 1320px);
+  max-width: none;
   margin-left: auto;
   margin-right: auto;
   display: flex;
