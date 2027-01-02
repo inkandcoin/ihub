@@ -159,7 +159,7 @@
 }
 
 .st-content__inner {
-  max-width: calc(var(--wall-canvas, 1320px) + 40px);
+  max-width: 1360px;
   margin: 0 auto;
   padding: 24px 20px var(--space-8);
   display: flex;

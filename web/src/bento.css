@@ -746,51 +746,21 @@
   gap: 16px;
 }
 
-/* 桌面画布：宽度上限与左右内缩**一处定义**，页头对齐也从这两个变量算，不各写一份 */
-.ui-main[data-wall-tool] {
-  --wall-canvas: none;
-  --wall-inset: var(--bento-pad-x);
+/* 信息桌面画布：1320px 上限居中（编辑抽屉为浮动层，不占布局宽度，开关抽屉画布宽度不变） */
+.ui-main[data-wall-tool] .tool-page[data-tool-page='dashboard'] {
+  padding-inline: var(--bento-pad-x, 20px);
 }
 
-/* 画布宽度统一（无论侧栏开/关，或打开与侧栏同宽的组件库，卡片宽度保持一致） */
-.tool-page[data-tool-page='dashboard'] > * {
-  max-width: var(--wall-canvas, 1320px);
+.ui-main[data-wall-tool] .tool-page[data-tool-page='dashboard'] > * {
+  width: 100%;
+  max-width: 1320px;
   margin-left: auto;
   margin-right: auto;
-}
-
-.tool-page[data-tool-page='dashboard'] > *:has(.bento-stage[data-library-open='1']) {
-  max-width: calc(var(--wall-canvas, 1320px) + var(--sidebar-w, 256px) + 16px);
 }
 
 .bento-library {
   width: var(--sidebar-w, 256px);
 }
-
-/* 侧栏收起时，把它原本占的宽度留在画面两侧（各一半）：**画布宽度与侧栏开合无关**，点一下
-   侧栏只换来两边留白，卡片宽度纹丝不动。
-   上一版用 clamp(20px, 3.5vw, 48px) 只是「大致接近」：画布上限提到 1320 之后，1440 这类常见
-   宽度上展开 = 1134 / 收起 = 1320，整面墙缩一档（实测）。
-   窗口窄到留白会吃掉墙本身时（< 1024）就不留了：那时「宽度恒定」的代价比抖动更大。 */
-
-
-.ui-main[data-wall-tool] .tool-page[data-tool-page='dashboard'] {
-  padding-inline: var(--wall-inset, var(--bento-pad-x));
-}
-
-/* 插件工具页与独立页共用信息桌面的画布宽度设计：
-   画布上限同为 --wall-canvas (1320px)，左右基础内缩同为 --bento-pad-x (20px)；
-   侧栏收起为 56px 窄图标栏时把宽度差的一半摊进两侧内缩（20 + (256-56)/2 = 120px），
-   使两态可用画布宽度同为 W - 296px（>=1024px 时启用，避免窄屏留白吃掉内容），
-   与信息墙画布规则保持一致。 */
-.ui-main {
-  --wall-canvas: none;
-  --wall-inset: var(--bento-pad-x, 20px);
-}
-
-
-
-
 
 .ui-plugin-stage {
   flex: 1 1 auto;
@@ -835,18 +805,6 @@
   margin-right: 0;
 }
 
-/* 全宽工作台插件（music / markets）：不受 1320px 画布上限限制，铺满主内容区宽度 */
-.ui-plugin-stage--wide {
-  padding-left: 0;
-  padding-right: 0;
-}
-
-.ui-plugin-canvas--wide {
-  max-width: none !important;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
-}
-
 .ui-plugin-canvas {
   flex: 1 1 auto;
   min-height: 0;
@@ -857,8 +815,6 @@
   display: flex;
   flex-direction: column;
 }
-
-
 
 /* `.wall-pages` 是 stage 的弹性子项（里面装 pager + 导航）；pager 再撑满它 —— 少了这两行，
    包一层 flex 容器会把墙压成内容宽度（实测 12 列变 4 列，卡片全都窄成图标） */
@@ -1367,7 +1323,6 @@
   border-bottom: 2px solid var(--bento-accent);
 }
 
-
 /* 页点（D7 ③）：方形小标签 —— 比一排彩色圆点安静，也和界面里其它控件同一套圆角。
    当前页用「实心 + 反白」，有告警的页在右上角挂一个红点。 */
 .page-dots {
@@ -1671,8 +1626,6 @@
 .bento-card--service .bento-card__blocks {
   gap: 4px 10px;
 }
-
-
 
 /* 没有 blocks、没有备注的卡（链接 / 只 ping 的服务）就只剩卡头：卡头占满整张卡、垂直居中、
    不要分隔线 —— 图标 + 两行字 + 状态点，跟 homepage 一样。 */

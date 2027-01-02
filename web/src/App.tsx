@@ -10,7 +10,6 @@ import {
   type WallResult,
 } from './api'
 import { useAppName } from './appName'
-import { useStartupSidebarCollapsed } from './sidebarStartup'
 import { formatHotkey, desktopBridge } from './desktopBridge'
 import Launcher, { type BuiltinToolItem } from './components/Launcher'
 import DialogHost from './components/DialogHost'
@@ -108,12 +107,6 @@ export default function App() {
   const [favoriteTools, setFavoriteTools] = useState<string[]>([])
   const [recentTools, setRecentTools] = useState<string[]>([])
 
-  const isWidgetWindow = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('widget') === '1'
-  const [sidebarCollapsed, setSidebarCollapsed, markSidebarToggled] = useStartupSidebarCollapsed(isWidgetWindow)
-  const toggleSidebar = useCallback(() => {
-    markSidebarToggled()
-    setSidebarCollapsed((prev) => !prev)
-  }, [markSidebarToggled, setSidebarCollapsed])
   const [sidebarEditHost, setSidebarEditHost] = useState<HTMLElement | null>(null)
 
   const [prefs, setPrefs] = useState<PanelPrefs>(() => loadPrefs())
@@ -326,9 +319,6 @@ export default function App() {
         e.preventDefault()
         closeWebLauncher()
         setViewMode((m) => (m === 'settings' ? 'workbench' : 'settings'))
-      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
-        e.preventDefault()
-        toggleSidebar()
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !nativeLauncherWindow) {
         e.preventDefault()
         if (webLauncherOpen) closeWebLauncher()
@@ -337,7 +327,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleSidebar, webLauncherOpen, closeWebLauncher, openWebLauncher])
+  }, [webLauncherOpen, closeWebLauncher, openWebLauncher])
 
   const handleSelectTool = useCallback(
     (toolId: string) => {
@@ -506,10 +496,6 @@ export default function App() {
     void api.openExternalUrl(href).catch(() => {})
   }, [activeTool])
   const isDashboardEditing = isWallTool && editMode
-  // Completely hide the sidebar (no icon rail); editing the wall always opens it into the edit drawer.
-  const effectiveSidebarCollapsed = sidebarCollapsed && !isDashboardEditing
-  const isPluginCanvasView =
-    viewMode === 'workbench' && (activeToolId === 'clipboard' || Boolean(activeTool?.panel))
 
   // Close the top-bar tool switcher menu on outside click or Escape.
   useEffect(() => {
@@ -680,7 +666,7 @@ export default function App() {
     )
   }
 
-  const isIframePanelView = isPluginCanvasView && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
+  const isIframePanelView = viewMode === 'workbench' && activeToolId !== 'clipboard' && Boolean(activeTool?.panel)
   const panelSwitchLabel = isWallTool ? t('app.desktop') : activeTool?.name ?? appName
   const menuToolsFiltered = tools
     .filter((tool) => tool.id !== 'dashboard')
@@ -688,13 +674,12 @@ export default function App() {
     .filter((entry) => entry.score > 0 || !toolMenuQuery.trim())
     .sort((a, b) => b.score - a.score)
     .map((entry) => entry.tool)
-  const panelFullBleed = activeToolId === 'music' || activeToolId === 'markets'
   const panelFlowMode = isIframePanelView && panelFrameLayout?.mode !== 'app'
   const panelFlowHeight = panelFlowMode ? Math.max(Math.round(window.innerHeight) - 38, panelFrameLayout?.height ?? 0) : undefined
 
   return (
     <div
-      className={`ui-shell${effectiveSidebarCollapsed ? ' ui-shell--collapsed-sidebar' : ''}`}
+      className="ui-shell"
       data-workbench
       style={{ background: 'var(--ink-0)', color: 'var(--ink-text)', height: '100vh' }}
     >
@@ -723,14 +708,8 @@ export default function App() {
         </aside>
       )}
 
-      {/* Main content area: legacy pagehead + scrollable page body. */}
-      <main
-        className="ui-main"
-        data-wall-page={effectiveSidebarCollapsed && isWallTool ? '' : undefined}
-        data-wall-tool={isWallTool ? '' : undefined}
-        data-sidebar-collapsed={effectiveSidebarCollapsed ? '' : undefined}
-        data-plugin-canvas={isPluginCanvasView ? '' : undefined}
-      >
+      {/* Main workbench area: slim top switcher bar + active view (no left host sidebar). */}
+      <main className="ui-main" data-wall-tool={isWallTool ? '' : undefined}>
         <div className="ui-tooltopbar">
           <button
             type="button"
@@ -862,6 +841,21 @@ export default function App() {
                 </div>
               )}
             </div>
+            {isWallTool && (
+              <button
+                type="button"
+                data-edit-trigger
+                onClick={() => {
+                  setCustomizeOpen(false)
+                  setEditMode(true)
+                }}
+                className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+                title={t('dashboard.editTooltip')}
+                aria-label={t('dashboard.edit')}
+              >
+                <Icon name="edit" size={14} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setViewMode('settings')}
@@ -873,54 +867,6 @@ export default function App() {
             </button>
           </div>
         </div>
-        {!isPluginCanvasView && !isWallTool && (
-        <header className="ui-pagehead">
-          {effectiveSidebarCollapsed && (
-            <>
-              <button
-                type="button"
-                onClick={toggleSidebar}
-                className="ui-btn ui-btn--ghost ui-btn--icon ui-pagehead__expand"
-                title={t('app.expandSidebarTooltip')}
-                aria-label={t('app.expandSidebar')}
-              >
-                <Icon name="sidebar" size={16} />
-              </button>
-              <span className="ui-pagehead__brand" aria-hidden="true">
-                <BrandMark />
-                <span className="ui-pagehead__name">{appName}</span>
-              </span>
-            </>
-          )}
-          <span className="ui-pagehead__toolcrumb">
-            <ToolIcon icon={activeTool?.icon ?? 'plugin'} fallback="plugin" size={14} />
-            <span>{activeTool?.name ?? activeToolId}</span>
-          </span>
-          <div className="ui-pagehead__actions">
-            {!isWallTool && activeTool?.panel && (
-              <button
-                type="button"
-                onClick={openActiveToolStandalone}
-                className="ui-btn ui-btn--ghost ui-btn--icon"
-                title={t('app.openStandalone')}
-                aria-label={t('app.openStandalone')}
-              >
-                <Icon name="arrowUpRight" size={15} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={openWebLauncher}
-              className="ui-btn ui-btn--ghost ui-btn--icon"
-              title={`${t('app.search')} (${formatHotkey(hotkey)})`}
-              aria-label={t('app.launcher')}
-            >
-              <Icon name="search" size={15} />
-            </button>
-          </div>
-        </header>
-        )}
-
 
         {isWallTool ? (
           <section className="tool-page" data-tool-page="dashboard">
@@ -940,7 +886,7 @@ export default function App() {
             className={
               !isIframePanelView
                 ? 'ui-plugin-stage'
-                : `${panelFlowMode ? 'ui-plugin-stage ui-plugin-stage--flow' : 'ui-plugin-stage ui-plugin-stage--app'}${panelFullBleed ? ' ui-plugin-stage--wide' : ''}`
+                : panelFlowMode ? 'ui-plugin-stage ui-plugin-stage--flow' : 'ui-plugin-stage ui-plugin-stage--app'
             }
             style={isIframePanelView && panelFrameLayout?.bg ? { background: panelFrameLayout.bg } : undefined}
           >
@@ -950,7 +896,7 @@ export default function App() {
                   <ClipboardPanel />
                 </div>
               ) : activeTool?.panel ? (
-                <div className={`${panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}${panelFullBleed ? ' ui-plugin-canvas--wide' : ''}`}>
+                <div className={panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}>
                   <iframe
                     key={activeTool.id}
                     ref={panelIframeRef}

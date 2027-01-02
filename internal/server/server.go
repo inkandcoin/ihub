@@ -341,7 +341,6 @@ func NewHandler(deps Dependencies) http.Handler {
 				"version":                cfg.Version,
 				"ui_language":            locale,
 				"app_name":               cfg.AppName,
-				"sidebar_open_on_start":  cfg.Launcher.SidebarOpenOnStart,
 				"favorite_tools":         cfg.Launcher.FavoriteTools,
 				"recent_tools":           cfg.Launcher.RecentTools,
 				"capsules_dir":           cfg.Capsules.Dir,
@@ -376,7 +375,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				updates[k] = v
 			}
 		}
-		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "sidebar_open_on_start", "favorite_tools", "recent_tools", "panel_isolation", "capsules_dir", "capsules_enabled", "capsules_connect_hosts"} {
+		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "favorite_tools", "recent_tools", "panel_isolation", "capsules_dir", "capsules_enabled", "capsules_connect_hosts"} {
 			if v, exists := raw[k]; exists {
 				updates[k] = v
 			}
@@ -417,7 +416,6 @@ func NewHandler(deps Dependencies) http.Handler {
 				"version":                cfg.Version,
 				"ui_language":            locale,
 				"app_name":               cfg.AppName,
-				"sidebar_open_on_start":  cfg.Launcher.SidebarOpenOnStart,
 				"favorite_tools":         cfg.Launcher.FavoriteTools,
 				"recent_tools":           cfg.Launcher.RecentTools,
 				"panel_isolation":        cfg.Plugins.PanelIsolation,
@@ -1055,14 +1053,6 @@ func applySettingUpdate(doc *yaml.Node, key string, val any) error {
 				return err
 			}
 			return config.SetYAMLPath(doc, []string{"launcher", "idle_destroy_seconds"}, n)
-		}
-	case "sidebar_open_on_start":
-		if b, ok := val.(bool); ok {
-			n, err := encode(b)
-			if err != nil {
-				return err
-			}
-			return config.SetYAMLPath(doc, []string{"launcher", "sidebar_open_on_start"}, n)
 		}
 	case "favorite_tools":
 		n, err := encode(val)

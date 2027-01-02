@@ -103,96 +103,6 @@ svg {
   line-height: 1.5;
 }
 
-.ui-sidebar.ui-sidebar--rail {
-  width: var(--sidebar-w-rail, 56px);
-}
-
-/* ChatGPT 式窄图标栏：顶部 Logo 悬停变为展开侧栏图标 */
-.ui-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  height: 100%;
-  padding: 0 0 12px;
-}
-
-.ui-rail__logo {
-  width: 100%;
-  height: 52px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  color: var(--ink-text-2);
-  cursor: pointer;
-  position: relative;
-  flex-shrink: 0;
-}
-
-.ui-rail__logo-brand,
-.ui-rail__logo-expand {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: opacity 0.15s ease, transform 0.15s ease;
-}
-
-.ui-rail__logo-expand {
-  opacity: 0;
-  transform: scale(0.85);
-}
-
-.ui-rail__logo:hover .ui-rail__logo-brand,
-.ui-rail__logo:focus-visible .ui-rail__logo-brand {
-  opacity: 0;
-  transform: scale(0.85);
-}
-
-.ui-rail__logo:hover .ui-rail__logo-expand,
-.ui-rail__logo:focus-visible .ui-rail__logo-expand {
-  opacity: 1;
-  transform: scale(1);
-}
-
-.ui-rail__group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding-top: 6px;
-}
-
-.ui-rail__bottom {
-  margin-top: auto;
-}
-
-.ui-rail__btn {
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ink-text-2);
-  cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.ui-rail__btn:hover {
-  background: var(--ink-2, var(--ink-surface-2));
-  color: var(--ink-text);
-}
-
-.ui-rail__btn[aria-current='page'] {
-  background: var(--ink-2, var(--ink-surface-2));
-  color: var(--ink-text);
-}
-
 .ui-sidebar {
   width: var(--sidebar-w);
   flex: none;
@@ -339,119 +249,6 @@ svg {
   flex-direction: column;
   background: var(--ink-1);
 }
-
-/* 页面头：一行标题 + 右侧操作，底边一条硬线；不做毛玻璃、不做渐变 */
-.ui-pagehead {
-  display: flex;
-  flex-wrap: wrap;
-  /* 页头自己的宽度才是「放不放得下」的判断依据（侧栏开合会变），所以查询容器放在这里 */
-  container-type: inline-size;
-  /* 不许被内容区压缩：`.ui-main` 是纵向 flex，内容一高，页头会被 shrink 回 min-height，
-     而它自己又允许换行 —— 折成两行的按钮就溢出到内容区下面、被滚动区盖住（实测 390px 宽）。 */
-  flex: none;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 52px;
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--ink-line);
-  background: var(--ink-1);
-}
-
-.ui-pagehead__title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--ink-text);
-}
-
-.ui-pagehead__icon {
-  width: 16px;
-  height: 16px;
-  color: var(--ink-text-2);
-}
-
-.ui-pagehead__desc {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--ink-text-3);
-}
-
-.ui-pagehead__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
-/* 墙头（信息墙自己的那一行）：计数 + 时间在左，操作用 .ui-btn 在右。
-   网格分隔线由 bento.css 的 --bento-gap 控制，这里的间距只影响这一行。 */
-.bento-wallbar {
-  gap: var(--space-3);
-  min-height: 28px;
-}
-
-/* 信息墙的页头：**只有一行**。墙自己的「格数 / 生成时间」和「编辑 / 刷新」由 Dashboard portal 进这两
-   个槽位（见 components/Dashboard.tsx），所以页头不再是「通用标题 + 墙的第二行」，标题与那句自述
-   一起退役。槽位本身是一个 flex 行：有子元素才有间距，空槽位不占位。 */
-.ui-pagehead__wall,
-.ui-pagehead__wall-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.ui-pagehead__wall-actions {
-  gap: var(--space-2);
-}
-
-/* 页头窄的时候先舍掉「生成 / 现在」这两个时间（格数与异常数留下）：留着它，一行就放不下，
-   会折成两行 —— 而这正是这一行存在的意义。 */
-@container (max-width: 640px) {
-  .ui-pagehead__wall .wall-meta__time {
-    display: none;
-  }
-}
-
-/* 折叠侧栏时页头左上角的品牌块：跟展开后侧栏的 .ui-sidebar__brand 同一套字与间距（不可点，
-   身份不是按钮）；它左边那个 .ui-pagehead__expand 才是开关。 */
-.ui-pagehead__brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-  height: 28px;
-  padding: 0 2px;
-  color: var(--ink-text);
-}
-
-.ui-pagehead__expand {
-  margin-left: -6px;
-}
-
-.ui-pagehead__brand img,
-.ui-pagehead__brand .ui-brand-mark {
-  display: block;
-  width: 18px;
-  height: 18px;
-  vertical-align: middle;
-}
-
-.ui-pagehead__name {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-}
-
 
 /* 启动器：桌面壳的搜索浮层（圆角 + 一层阴影让它在桌面上浮起来，这是唯一的「悬浮」界面） */
 .ui-launcher {
@@ -1269,16 +1066,6 @@ svg {
   flex: none;
   color: var(--ink-text-3);
 }
-/* 插件页头里的弱色工具路径标签：不充当大号 <h1> 页面标题，避免与插件自身标题重复 */
-.ui-pagehead__toolcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink-text-2);
-  white-space: nowrap;
-}
 
 /* Top slim tool-switching bar: replaces left host sidebar */
 .ui-tooltopbar {
@@ -1447,4 +1234,15 @@ svg {
   color: var(--ink-text);
   letter-spacing: -0.01em;
   white-space: nowrap;
+}
+
+/* Wall edit drawer floats above page so opening it never shrinks the 1320px wall canvas */
+.ui-sidebar[data-edit-sidebar='1'] {
+  position: fixed;
+  top: 38px;
+  left: 0;
+  bottom: 0;
+  width: 256px;
+  z-index: 60;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
 }

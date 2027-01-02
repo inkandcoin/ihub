@@ -126,7 +126,7 @@ export default function QuickPanelHost({
     const raw = view.panel || view.quickPanel
     const resolved = apiUrl(raw)
     const href = resolved.startsWith('http') ? resolved : `${window.location.origin}${resolved}`
-    void api.openExternalUrl(href).then(() => {
+    void api.openExternalUrl(href, { reuse: true }).then(() => {
       if (isNativeLauncherView()) onClose()
     }).catch(() => {})
   }, [view.panel, view.quickPanel, onClose])

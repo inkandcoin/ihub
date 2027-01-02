@@ -363,7 +363,6 @@ export type SettingsResponse = {
       hotkey: string
       idle_destroy_seconds: number
       show_on_start: boolean
-      sidebar_open_on_start?: boolean
       favorite_tools?: string[]
       recent_tools?: string[]
     }

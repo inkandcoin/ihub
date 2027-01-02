@@ -10,6 +10,7 @@
 - **低内存双策略 WebView 生命周期（日常静默 ~26–36 MiB）**：
   - **常驻层（零 WebView）**：系统托盘、全局快捷键、本地 HTTP 服务，平时 0 插件进程。
   - **启动器轻窗（`NSPanel` WebView）**：非激活跨全屏浮窗，完整支持中文拼音 IME 与富预览；关闭先隐藏实现高频连用 0 ms 瞬开，连续空闲超过阈值后自动销毁释放。搜索支持拼音首字母（`hd`）、全拼（`handian`）与首字母全拼混输（`hdian`）。
+  - **工作台外壳（顶部切换栏，无左侧宿主栏）**：插件页保留原生侧栏作为唯一左列导航，上方 38px 细切换栏左侧放品牌印章与应用名（点击回信息桌面），右侧放启动器（`⌘K`）、独立页打开（`↗`）、深浅色/语言切换、彩色应用网格下拉（支持拼音过滤）与设置。启动器内按 Enter 打开独立页并复用该工具单个标签页，`⌘O` 在工作台框架中打开；独立页 URL（`http://<id>.ihub.localhost:<port>/`）直出插件 HTML（无 iframe 外壳），预注入主题令牌并通过 `/__ihub/theme` 实时同步主题变化。 宽度策略由插件自身内部容器决定（宿主不设统一宽度上限）：画布/工作台型插件铺满全宽，文档/表单型插件在内部容器限宽居中（约 860–1280px）。
   - **信息墙重窗（按需 WebView）**：关闭即刻销毁、打开再创建，配合 `localStorage` 首屏缓存。
 - **语言无关的按需插件网关**：
   - 目录即插件：`~/.ihub/plugins/<id>/` 包含 `manifest.json`、任意语言的可执行后端、可选静态前端 `panel/`。
@@ -77,9 +78,7 @@ make build-linux
 ```
 
 - `quick_panel` 解析后必须位于 `panel` 目录内（支持插件根相对路径 `"panel/quick.html"`、`panel` 目录内相对路径 `"quick.html"`、包含 `index.html` 的子目录，或写 `"."` / `"panel/index.html"` 直接复用主面板）。越界路径与 `.` 隐藏段会在 manifest 加载时被拒绝；该字段可选，不声明的插件行为完全不变。
-- 启动器在固定 680×460 窗口内以 `?surface=launcher`（有初始查询时附 `&q=…`）加载它，顶部由宿主提供统一的返回（`Esc`）和打开完整面板（`⌘O` 或右上角按钮，浏览器直达 `panel_url`）。退出或启动器隐藏时 iframe 直接卸载，底层搜索框文字保留。
-- **命令栏舞台模式**：外部 `quick_panel` 插件挂载在启动器**常驻顶栏下方**的舞台区（搜索文字、chip 与输入法保护均保留）。对带快捷面板的插件敲 `命令名 + Space` 或对其工具行按 Enter 即可进入舞台。面板应在 `?surface=launcher` 下隐藏自带搜索框，由顶部命令栏统一驱动。
-- **工作台顶部切换栏（无左侧宿主栏）**：工作台插件页直接承载当前插件的原生视图（插件自带的侧栏就是页面唯一左侧导航），顶部提供 38px 细切换栏（支持拼音过滤的工具下拉切换、`⌘K` 启动器、独立窗口打开、深浅色/语言切换和设置入口）。独立页根 URL（`http://<id>.ihub.localhost:<port>/`）直接返回插件 HTML 并预注入主题令牌，不再使用 iframe 外壳。
+- **命令栏舞台模式**：外部 `quick_panel` 插件挂载在启动器**常驻顶栏下方**的舞台区（固定 680×460 窗口，以 `?surface=launcher` 加载，有初始查询时附 `&q=…`；搜索文字、chip 与输入法保护均保留）。敲 `命令名 + Space` 或对其工具行按 Enter 即可进入舞台。面板应在 `?surface=launcher` 下隐藏自带搜索框，由顶部命令栏统一驱动。退出或启动器隐藏时 iframe 直接卸载。
 - **宿主 → 面板 `postMessage`**：`{type: "ihub:theme", theme}`、`{type: "ihub:init", theme, query, lang}`、`{type: "ihub:focus-input"}`、`{type: "ihub:query-change", query, sub, slots, flags, argv, ready}`（防抖发送，输入法组词期间暂停）、`{type: "ihub:command-submit", ...同结构}`（舞台激活时顶栏 Enter 只发给舞台，不再同时跑 CLI 文本输出）以及 `{type: "ihub:nav", dir}`。
 - **面板 → 宿主 `postMessage`**（同时校验 `event.source` 与精确 `event.origin`，仅接受白名单动作）：`ihub:ready`、`ihub:back`（舞台模式下把焦点交还顶栏，舞台保留）、`ihub:close`（隐藏启动器）、`ihub:open-full`（只打开该插件自身的完整面板 URL，不接受 iframe 传入任意网址）、`ihub:copy` `{text}`、`ihub:paste` `{text, auto_paste?}`（由宿主经同源 `/api/clipboard/write-and-paste` 写入剪贴板；macOS 桌面版有辅助功能权限时先隐藏启动器再模拟 ⌘V，并回发 `{type: "ihub:paste-result", ok, pasted, code}`）。
 - **Esc 归属**：启动器已关闭原生 `HideOnEscape`，避免 AppKit 在 DOM/iframe 处理前截获 Esc；层级化 Esc 统一由启动器 JS 处理（面板内 Esc → 焦点回顶栏；顶栏 Esc → 清空参数 → 退出舞台 → 清空搜索词 → 隐藏启动器）。
@@ -105,7 +104,7 @@ make build-linux
 
 - **单命令或子命令**：可直接声明 `method`/`path`/`params`，或声明 `subcommands: [{"name", "help", "method", "path", "params", "implicit", "interactive", "format", "render", "timeout_seconds"}]`。某个子命令设 `implicit: true` 时，`ihub memos 今天` 会自动执行 `memos new 今天`。`interactive: true` 的命令在启动器中被拒绝执行。可选 `render: "list"`（可声明在顶层或子命令上）会把 `result.data.items`（或顶层数组）在启动器中渲染为原生列表（字段 `{title, subtitle, badge, copy, url}`；Enter 复制 `copy` 或打开 `url`，`⌘O` 打开 `item.url` 或插件完整面板），无合法 `items` 时自动降级回纯文本；终端的 `text` 与 `--json` 输出完全不变。
 - **参数（params）**：`type`（默认 `str`，另有 `int`/`float`/`bool` 开关）、`positional`、`nargs`（`?`/`*`/`+`）、`choices`、`short`、`default`、`required`（默认规则：非 `?` 的位置参数未写 `default` 即视为必填；`nargs: "*"` 若可留空需写 `"default": []` 或 `"required": false`）、`help`（字符串或 `{en, zh-CN}`）、`in`（`query`/`body`/`path`）、`key`（映射到 HTTP 的字段名）、`join`（把多值位置参数用指定分隔符拼成一个字符串）。路径中的 `{name}` 占位符自动绑定同名参数；其余参数在 GET/HEAD/DELETE 默认走 `query`，在 POST/PUT/PATCH 默认走 JSON `body`。
-- **输出约定**（终端和启动器共用同一份 `result.text`；`--json` 始终等于 HTTP 响应体）：人类可读文本按优先级选取 ① 插件响应 JSON 中附带的 `text` 字段（`text_field` 可改字段路径，`"-"` 表示禁用）→ ② `format` 模板（支持简单 `{{字段}}`/`{{a.b}}` 占位符以及 Go `text/template` 的 `range`/`if`，内置 `get`、`join`、`trunc`、`default`、`json`、`bytesH`、`first` 函数）→ ③ 内置通用智能排版（键值对齐、字符串数组编号、列表摘要、自动过滤噪音字段）。参数错误退出码为 `2`；插件执行失败退出码为 `1` 并提取 `error`/`hint`。启动器结果卡片支持原始 JSON 切换、一键复制、打开链接，以及（插件有面板时）`⌘O` 一键直达完整面板（浏览器直接打开 `panel_url`，不加载工作台 SPA）。主列表中同一插件的工具行与命令行合并为一行：Enter 打开工具，Tab（或精确命令名 + 空格）进入命令参数模式，空格保留为普通多词搜索字符。
+- **输出约定**（终端和启动器共用同一份 `result.text`；`--json` 始终等于 HTTP 响应体）：人类可读文本按优先级选取 ① 插件响应 JSON 中附带的 `text` 字段（`text_field` 可改字段路径，`"-"` 表示禁用）→ ② `format` 模板（支持简单 `{{字段}}`/`{{a.b}}` 占位符以及 Go `text/template` 的 `range`/`if`，内置 `get`、`join`、`trunc`、`default`、`json`、`bytesH`、`first` 函数）→ ③ 内置通用智能排版（键值对齐、字符串数组编号、列表摘要、自动过滤噪音字段）。参数错误退出码为 `2`；插件执行失败退出码为 `1` 并提取 `error`/`hint`。启动器结果卡片支持原始 JSON 切换、一键复制、打开链接，打开独立面板按钮（浏览器直达 `panel_url`，复用对应标签页），以及 `⌘O`（在工作台框架中打开，复用工作台标签页）。主列表中同一插件的工具行与命令行合并为一行：Enter 打开工具，Tab（或精确命令名 + 空格）进入命令参数模式，空格保留为普通多词搜索字符。
 - **复用运行中的宿主**：`ihub`/`serve` 运行时写入 `run/host.json`（`0600`）。终端执行插件命令时，若发现本机已有同一配置目录的宿主在运行（通过 `/api/health` 的 PID 与 `config_root` 双重校验），命令会在该宿主进程内执行——像 `rclone` 这类有状态插件因此留在原进程中，不会另起临时子进程；无宿主运行时则回退到本地按需拉起的插件 Manager（使用按 PID 隔离的独立 socket）。
 - **HTTP 接口**：`GET /api/commands` 返回本地化命令目录；`POST /api/commands/run` 需要管理令牌并通过同源校验，执行成功返回 HTTP 200 `{ok: true, result}`（即使命令退出码非 0），未知命令/交互式命令/非法请求返回 400 `{ok: false, error, hint}`。
 - **内置插件命令**：自带 `links`、`services`（`list`/`probe`）、`rss`（`list`/`items`/`refresh`）和 `vitals`。`cli.command` 不得与宿主保留命令（如 `plugin`、`serve`）重名。

@@ -55,12 +55,11 @@ type ServerConfig struct {
 
 // LauncherConfig controls the desktop tray, hotkey, and idle WebView lifecycle.
 type LauncherConfig struct {
-	Hotkey               string   `yaml:"hotkey" json:"hotkey"`
-	IdleDestroySeconds   int      `yaml:"idle_destroy_seconds" json:"idle_destroy_seconds"`
-	ShowOnStart          bool     `yaml:"show_on_start" json:"show_on_start"`
-	SidebarOpenOnStart   bool     `yaml:"sidebar_open_on_start,omitempty" json:"sidebar_open_on_start"`
-	FavoriteTools        []string `yaml:"favorite_tools,omitempty" json:"favorite_tools,omitempty"`
-	RecentTools          []string `yaml:"recent_tools,omitempty" json:"recent_tools,omitempty"`
+	Hotkey             string   `yaml:"hotkey" json:"hotkey"`
+	IdleDestroySeconds int      `yaml:"idle_destroy_seconds" json:"idle_destroy_seconds"`
+	ShowOnStart        bool     `yaml:"show_on_start" json:"show_on_start"`
+	FavoriteTools      []string `yaml:"favorite_tools,omitempty" json:"favorite_tools,omitempty"`
+	RecentTools        []string `yaml:"recent_tools,omitempty" json:"recent_tools,omitempty"`
 }
 
 // WallRegionDecl stores the human-authored metadata of a titled wall group in ihub.yaml.
@@ -73,14 +72,14 @@ type WallRegionDecl struct {
 
 // WallConfig declares the information wall appearance, grouping, and user-authored cards.
 type WallConfig struct {
-	Theme        string            `yaml:"theme,omitempty" json:"theme"`                     // dark | light
-	Skin         string            `yaml:"skin,omitempty" json:"skin"`                       // ihub | moss | cyber | sublucis | vermilion
+	Theme        string            `yaml:"theme,omitempty" json:"theme"` // dark | light
+	Skin         string            `yaml:"skin,omitempty" json:"skin"`   // ihub | moss | cyber | sublucis | vermilion
 	Title        string            `yaml:"title,omitempty" json:"title,omitempty"`
-	Packing      string            `yaml:"packing,omitempty" json:"packing"`                 // compact | free
-	PageMode     string            `yaml:"page_mode,omitempty" json:"pageMode"`              // free | fixed
-	PageNav      string            `yaml:"page_nav,omitempty" json:"pageNav"`                // bottom | top
-	PageNavAlign string            `yaml:"page_nav_align,omitempty" json:"pageNavAlign"`     // center | left
-	PageLabel    string            `yaml:"page_label,omitempty" json:"pageLabel"`            // number | name
+	Packing      string            `yaml:"packing,omitempty" json:"packing"`             // compact | free
+	PageMode     string            `yaml:"page_mode,omitempty" json:"pageMode"`          // free | fixed
+	PageNav      string            `yaml:"page_nav,omitempty" json:"pageNav"`            // bottom | top
+	PageNavAlign string            `yaml:"page_nav_align,omitempty" json:"pageNavAlign"` // center | left
+	PageLabel    string            `yaml:"page_label,omitempty" json:"pageLabel"`        // number | name
 	PageRows     int               `yaml:"page_rows,omitempty" json:"pageRows"`
 	Pages        []string          `yaml:"pages,omitempty" json:"pages"`
 	Order        []string          `yaml:"order,omitempty" json:"order"`
