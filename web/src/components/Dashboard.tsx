@@ -735,7 +735,7 @@ function CellCard({ cell, toolIcon, now, span, box, editMode, onNatural, measure
   )
 }
 
-/** App/capsule icon tile: fixed 1×1 centered icon + label; placement/hidden share panelPrefs with cells */
+/** App/capsule icon tile data: renders 1×1 icon or size-adaptive wide card by grid box */
 type IconTileData = {
   /** Preference storage key: `app:<id>` / `capsule:<relpath>` (cell ids contain no colon, so these never collide) */
   id: string
@@ -745,7 +745,7 @@ type IconTileData = {
   /** App = `/apps/<id>` (in-host page change); capsule = the backend's `url` (new tab / system browser) */
   href: string
   kind: 'app' | 'capsule' | 'bookmark'
-  /** bookmarks only: Homepage's description (falls back to the link hostname) */
+  /** Subtitle on wide cards (bookmark description, tool summary or capsule description) */
   description?: string
   /** bookmarks only: Homepage's two-letter badge fallback */
   abbr?: string
@@ -796,15 +796,15 @@ function openIconItem(
 
 function IconTile({
   item,
-  span,
+  box,
   onOpenTool,
   editMode,
 }: {
   item: IconTileData
-  span: CardSpan
+  box: { w: number; h: number }
   /** Page-change callback from the host (App owns the active state); without it, native href navigation is the fallback */
   onOpenTool?: (id: string) => void
-  /** Edit mode: icons cannot be opened (drag/remove only) — one stray click would switch the workbench away, which feels awful */
+  /** Edit mode: icons cannot be opened (drag/remove/resize only) — a stray click would switch the workbench away */
   editMode: boolean
 }) {
   const { t } = useI18n()
@@ -819,10 +819,11 @@ function IconTile({
     item.icon.startsWith('/api/') || item.icon.startsWith('/plugins/')
       ? apiUrl(item.icon)
       : item.icon
+  const wide = box.w >= 2
+  const desc = item.description || ''
 
   const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     if (editMode) {
-      // Fallback: even a real click in edit mode must not navigate (normally there is no href here, so it is not clickable at all)
       e.preventDefault()
       return
     }
@@ -837,12 +838,10 @@ function IconTile({
       data-bento-card={item.id}
       data-icon-tile={item.id}
       data-icon-kind={item.kind}
-      data-bento-span={span}
-      className={`bento-card bento-card--${span} bento-card--icon${
-        editMode ? ' bento-card--editing' : ''
-      }`}
-      // Edit mode **omits the href**: no link means no clickable area (more thorough than preventDefault, and
-      // no hover pointer or "open in new tab" leftovers) — dragging and the remove key keep working
+      data-bento-span={wide ? 'md' : 'sm'}
+      className={`bento-card ${
+        wide ? `bento-card--bookmark is-wide${box.h >= 2 ? ' is-tall' : ''}` : 'bento-card--icon'
+      }${editMode ? ' bento-card--editing' : ''}`}
       href={editMode ? undefined : item.href}
       target={isExternal && !editMode ? '_blank' : undefined}
       rel={isExternal && !editMode ? 'noreferrer' : undefined}
@@ -852,27 +851,59 @@ function IconTile({
       title={
         editMode
           ? t('dashboard.iconTile.editTitle', { name: item.name })
-          : isApp
-            ? t('dashboard.iconTile.appTitle', { name: item.name, href: item.href })
-            : t('dashboard.iconTile.capsuleTitle', { name: item.name, href: item.href })
+          : desc
+            ? `${item.name} — ${desc}`
+            : isApp
+              ? t('dashboard.iconTile.appTitle', { name: item.name, href: item.href })
+              : t('dashboard.iconTile.capsuleTitle', { name: item.name, href: item.href })
       }
     >
-      {isImage ? (
-        <img
-          className="bento-icon__img"
-          src={iconSrc}
-          alt=""
-          aria-hidden="true"
-          onError={() => setImgFailed(true)}
-        />
+      {wide ? (
+        <>
+          <span className="bento-bookmark__icon" aria-hidden="true">
+            {isImage ? (
+              <img
+                className="bento-bookmark__img"
+                src={iconSrc}
+                alt=""
+                loading="lazy"
+                onError={() => setImgFailed(true)}
+              />
+            ) : (
+              <ToolIcon icon={item.icon} fallback="plugin" size={22} />
+            )}
+          </span>
+          <span className="bento-bookmark__text">
+            <span className="bento-bookmark__name" data-icon-label={item.id}>
+              {item.name}
+            </span>
+            {desc && (
+              <span className="bento-bookmark__desc" title={desc}>
+                {desc}
+              </span>
+            )}
+          </span>
+        </>
       ) : (
-        <span className="bento-icon__glyph">
-          <ToolIcon icon={item.kind === 'bookmark' ? 'link' : item.icon} fallback="plugin" size={26} />
-        </span>
+        <>
+          {isImage ? (
+            <img
+              className="bento-icon__img"
+              src={iconSrc}
+              alt=""
+              aria-hidden="true"
+              onError={() => setImgFailed(true)}
+            />
+          ) : (
+            <span className="bento-icon__glyph">
+              <ToolIcon icon={item.icon} fallback="plugin" size={26} />
+            </span>
+          )}
+          <span className="bento-icon__label" data-icon-label={item.id}>
+            {item.name}
+          </span>
+        </>
       )}
-      <span className="bento-icon__label" data-icon-label={item.id}>
-        {item.name}
-      </span>
     </a>
   )
 }
@@ -1413,7 +1444,7 @@ function GroupGrid({
     const it = byId.get(entry.id)
     if (!it) return []
     const min = minBox(it.kind)
-    const fixed = !(it.kind === 'cell' || it.kind === 'bookmark')
+    const fixed = it.kind === 'folder'
     return [{
       i: it.id,
       x: entry.x,
@@ -1713,6 +1744,7 @@ export default function Dashboard({
         icon: t.app_icon || t.icon || 'plugin',
         href: `/apps/${t.id}`,
         kind: 'app' as const,
+        description: (t.description || '').trim(),
       })),
     ...vaultCapsules.map<IconTileData>((a) => ({
       id: `app:${a.relpath}`,
@@ -1720,6 +1752,7 @@ export default function Dashboard({
       icon: a.icon?.trim() || 'capsule',
       href: a.url,
       kind: 'capsule' as const,
+      description: (a.description || '').trim() || bookmarkHostname(a.url),
     })),
     ...bookmarks.map<IconTileData>((b) => {
       const href = pickBookmarkHref(b)
@@ -1738,7 +1771,7 @@ export default function Dashboard({
       }
     }),
   ]
-  /** Icons and folders have one fixed footprint: exactly 1×1; no size preference can change it. */
+  /** Icon folders stay fixed at 1×1; app/capsule icons and bookmarks can be resized like cards. */
   const folders = customize?.prefs.folders ?? []
   const iconById = new Map(iconTiles.map((i) => [i.id, i]))
   const folderById = new Map(folders.map((f) => [folderTileId(f.id), f]))
@@ -1748,11 +1781,8 @@ export default function Dashboard({
     .filter((i) => isOnDesktop(i.id, 'icon') && !memberSet.has(i.id))
     .map((i) => i.id)
   const folderIds = folders.map((f) => folderTileId(f.id))
-  // Bookmark tiles are resizable cards; only app/capsule icons and folders stay locked to 1×1.
-  const fixedIds = [
-    ...iconTiles.filter((i) => i.kind !== 'bookmark').map((i) => i.id),
-    ...folderIds,
-  ]
+  // Only icon folders stay locked to 1×1; app/capsule icons and bookmarks are resizable cards.
+  const fixedIds = [...folderIds]
 
   /**
    * Groups and **declared membership** (`wall.yaml`'s `cells[].group`, merged into `prefs.groups`).
@@ -2039,10 +2069,10 @@ export default function Dashboard({
       // rule must not apply to them: stretching an icon to three columns and then clamping it back to one
       // left it on top of its neighbour (measured: CouchDB and the 服务 icon drew on the same cell).
       const itemKind = items.find((it) => it.id === id)?.kind
-      // 1×1 bookmark tiles keep their icon-slot geometry at every breakpoint (like icons); a
-      // bookmark resized larger adapts like a cell.
-      const smallBookmark = itemKind === 'bookmark' && entry.w <= 1 && entry.h <= 1
-      const fixed = !(itemKind === 'cell' || itemKind === 'bookmark') || smallBookmark
+      // 1×1 icons (app/capsule/bookmark) and folders keep their icon-slot geometry on narrow screens;
+      // icons resized wider than 1×1 adapt like cards.
+      const tinyIcon = (itemKind === 'icon' || itemKind === 'bookmark') && entry.w <= 1 && entry.h <= 1
+      const fixed = itemKind === 'folder' || tinyIcon
       const phone = !fixed && cols <= PHONE_COLS
       /**
        * Width at a narrow breakpoint, **tiled to the block**: a 6-column group becomes 3 page columns on a
@@ -2256,6 +2286,7 @@ export default function Dashboard({
         data-preview={preview ? '1' : undefined}
         data-entry={`${e.page},${e.x},${e.y},${e.w},${e.h}`}
         data-region={regionIdOf(it.id) || undefined}
+        data-locate-flash={locateFlashId === it.id ? '1' : undefined}
         className="relative h-full"
       >
         {/* A stand-in is not a card: no remove handle, no size menu — it has nothing to act on yet */}
@@ -2275,7 +2306,7 @@ export default function Dashboard({
             <Icon name="close" size={13} />
           </button>
         )}
-        {editMode && !preview && (it.kind === 'cell' || it.kind === 'bookmark') && (
+        {editMode && !preview && it.kind !== 'folder' && (
           <button
             type="button"
             className="bento-size-handle"
@@ -2322,7 +2353,7 @@ export default function Dashboard({
         {icon && it.kind === 'icon' && (
           <IconTile
             item={icon}
-            span="sm"
+            box={{ w: e.w, h: e.h }}
             onOpenTool={onOpenTool}
             editMode={editMode}
           />
@@ -2462,6 +2493,7 @@ export default function Dashboard({
 
   /** Size menu (P2): the item whose preset menu is open + viewport coordinates (fixed, so the grid cannot clip it) */
   const [sizeMenu, setSizeMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [locateFlashId, setLocateFlashId] = useState<string | null>(null)
 
   /**
    * The only entry point for resizing: **the size writes both `sizes` and `layout`**.
@@ -2474,7 +2506,7 @@ export default function Dashboard({
   const applyBox = (id: string, rawW: number, rawH: number) => {
     if (!customize) return
     const kind = items.find((it) => it.id === id)?.kind ?? (isIconId(id) ? 'icon' : 'cell')
-    if (kind !== 'cell' && kind !== 'bookmark') return
+    if (kind !== 'cell' && kind !== 'bookmark' && kind !== 'icon') return
     const w = Math.max(1, Math.min(BASE_COLS, Math.round(rawW)))
     const h = Math.max(1, Math.min(8, Math.round(rawH)))
     // Only cells carry a `sizes` tier (written into wall.yaml's cells list); resizable bookmark cards
@@ -2554,6 +2586,10 @@ export default function Dashboard({
     const own = (t: Tool) => ({ appId: `tool:${t.id}`, appName: t.name, appIcon: t.icon })
 
     const cellAppLookup = (cell: Cell): { appId: string; appName: string; appIcon?: string } => {
+      // Host overview cards from buildWallCells() share one localized group instead of raw source prefixes.
+      if (cell.id === 'plugins.gateway' || cell.id === 'capsules.library' || cell.id === 'vitals.host') {
+        return { appId: 'group:system', appName: t('dashboard.library.systemGroup'), appIcon: 'dashboard' }
+      }
       const owner = ownerByCell.get(cell.id)
       if (owner) return owner
       // `source` carries the producer id (`services:...`, `links:group:...`, `rss:...`);
@@ -2569,11 +2605,13 @@ export default function Dashboard({
       return { appId: prefix, appName: prefix, appIcon: cellIcon(cell.id) }
     }
 
-    // 1. Cell cards (anything not currently on the desktop)
+    const onWallPageById = new Map(items.map((it) => [it.id, it.entry.page]))
+
+    // 1. Cell cards (unplaced by default; on-wall ones included with onDesktop metadata for locate mode)
     for (const c of enabled) {
-      if (isOnDesktop(c.id, 'cell')) continue
       const meta = cellAppLookup(c)
       const box = boxOf(c)
+      const placed = onWallPageById.has(c.id)
       out.push({
         id: c.id,
         title: c.title,
@@ -2584,30 +2622,54 @@ export default function Dashboard({
         appIcon: meta.appIcon,
         group: meta.appName,
         sizeLabel: `${box.w}×${box.h}`,
+        onDesktop: placed,
+        pageIndex: onWallPageById.get(c.id) ?? 0,
       })
     }
 
-    // 2. App / tool icon items (not on desktop and not inside a folder)
+    // 2. App / tool icon items (on-wall ones marked with onDesktop; folder members excluded)
     for (const i of iconTiles) {
-      if (isOnDesktop(i.id, 'icon') || memberSet.has(i.id)) continue
-      let appName = i.name
-      let appIcon = i.icon
-      let appId = i.id
+      if (memberSet.has(i.id)) continue
+      const placedIcon = onWallPageById.has(i.id)
+      const iconPage = onWallPageById.get(i.id) ?? 0
       if (i.kind === 'app') {
+        // Plugin/tool app icons all live in one shared group, labelled by app name (no "icon" suffix).
         const tId = i.id.replace(/^tool:/, '')
-        const t = toolMap.get(tId)
-        if (t) {
-          appName = t.name
-          appIcon = t.icon
-          appId = `tool:${t.id}`
-        }
+        const tool = toolMap.get(tId)
+        const label = tool?.name ?? i.name
+        const groupLabel = t('dashboard.library.appGroup')
+        out.push({
+          id: i.id,
+          title: label,
+          icon: i.icon,
+          kind: 'icon',
+          appId: 'group:apps',
+          appName: groupLabel,
+          appIcon: 'grid',
+          group: groupLabel,
+          sizeLabel: '1×1',
+          onDesktop: placedIcon,
+          pageIndex: iconPage,
+        })
       } else if (i.kind === 'bookmark') {
+        // Individual web bookmarks stay in the bookmarks group alongside bookmark cards.
         const linksTool = toolMap.get('links')
-        appName = linksTool?.name ?? 'Links'
-        appIcon = linksTool?.icon ?? 'link'
-        appId = 'tool:links'
+        const groupLabel = linksTool?.name ?? 'Links'
+        out.push({
+          id: i.id,
+          title: i.name,
+          icon: i.icon,
+          kind: 'icon',
+          appId: 'tool:links',
+          appName: groupLabel,
+          appIcon: linksTool?.icon ?? 'link',
+          group: groupLabel,
+          sizeLabel: '1×1',
+          onDesktop: placedIcon,
+          pageIndex: iconPage,
+        })
       } else {
-        // Capsule icons share one library group; each item still shows its own capsule name.
+        // Capsule icons share one group; each item shows its own capsule name.
         const a = vaultMap.get(i.id)
         const capsuleName = a ? vaultCapsuleTitle(a) : i.name
         const groupLabel = t('dashboard.library.capsuleGroup')
@@ -2621,21 +2683,10 @@ export default function Dashboard({
           appIcon: 'capsule',
           group: groupLabel,
           sizeLabel: '1×1',
+          onDesktop: placedIcon,
+          pageIndex: iconPage,
         })
-        continue
       }
-
-      out.push({
-        id: i.id,
-        title: i.kind === 'bookmark' ? i.name : t('dashboard.iconTitle', { name: appName }),
-        icon: i.icon,
-        kind: 'icon',
-        appId,
-        appName,
-        appIcon,
-        group: appName,
-        sizeLabel: '1×1',
-      })
     }
     return out
   })()
@@ -2651,6 +2702,21 @@ export default function Dashboard({
    * is empty by design, and adding there used to drop the card onto the first page with a free slot and
    * flip the wall there — the new page could only be filled by dragging from another page.
    */
+  /** Jump to an already-placed item's page on the wall and briefly highlight it (never adds a duplicate). */
+  const locateLibraryItem = (id: string) => {
+    const target = items.find((it) => it.id === id)
+    if (!target) return
+    setPage(target.entry.page)
+    setLocateFlashId(id)
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-wall-item="${CSS.escape(id)}"]`)
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }, 60)
+    window.setTimeout(() => {
+      setLocateFlashId((cur) => (cur === id ? null : cur))
+    }, 2000)
+  }
+
   const addFromLibrary = (id: string) => {
     if (!customize) return
     // Careful: look up the size among **enabled** cells (before the hidden filter) — the items sitting in the
@@ -3366,6 +3432,7 @@ export default function Dashboard({
               inSidebar={Boolean(sidebarEditHost)}
               items={libraryItems}
               onAdd={addFromLibrary}
+              onLocate={locateLibraryItem}
               footer={editFooter}
               customizePanel={
                 <PanelCustomize
@@ -3546,8 +3613,8 @@ export default function Dashboard({
         {sizeMenu &&
           (() => {
             const target = items.find((i) => i.id === sizeMenu.id)
-            // Stale menu state or a fixed 1×1 icon/folder must never open a size menu.
-            if (!target || (target.kind !== 'cell' && target.kind !== 'bookmark')) return null
+            // Stale menu state or a fixed 1×1 folder must never open a size menu.
+            if (!target || target.kind === 'folder') return null
             const cur = target.entry
             const min = minBox(target.kind)
             return (

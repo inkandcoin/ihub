@@ -27,12 +27,18 @@ export interface LibraryItem {
   group: string
   /** Default grid footprint label (e.g. "2×1", "3×2", "6×2") */
   sizeLabel: string
+  /** Already placed on the wall: only listed when "show on-wall" is toggled on */
+  onDesktop?: boolean
+  /** Zero-based wall page index for on-wall items */
+  pageIndex?: number
 }
 
 export interface ComponentLibraryProps {
   items: LibraryItem[]
   /** Click = place back on the desktop (a free slot is found automatically) */
   onAdd: (id: string) => void
+  /** Click on an already-on-wall item jumps to its page and highlights it */
+  onLocate?: (id: string) => void
   /** Appearance & layout settings rendered in the second drawer tab */
   customizePanel?: ReactNode
   /** Rendered inside the unified App sidebar instead of a standalone card */
@@ -41,10 +47,29 @@ export interface ComponentLibraryProps {
   footer?: ReactNode
 }
 
-export default function ComponentLibrary({ items, onAdd, customizePanel, inSidebar = false, footer }: ComponentLibraryProps) {
+export default function ComponentLibrary({ items, onAdd, onLocate, customizePanel, inSidebar = false, footer }: ComponentLibraryProps) {
   const { t } = useI18n()
   const [tab, setTab] = useState<'library' | 'customize'>('library')
   const [query, setQuery] = useState('')
+  const [showOnDesktop, setShowOnDesktop] = useState(false)
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ihub_library_collapsed') || '{}') || {}
+    } catch {
+      return {}
+    }
+  })
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      try {
+        localStorage.setItem('ihub_library_collapsed', JSON.stringify(next))
+      } catch {
+        /* ignore storage errors */
+      }
+      return next
+    })
+  }
   /** The item being dragged (payload travels in dataTransfer; this only drives visuals) */
   const [dragging, setDragging] = useState<string | null>(null)
 
@@ -55,16 +80,21 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
     items: LibraryItem[]
   }
 
+  const visibleItems = useMemo(
+    () => (showOnDesktop ? items : items.filter((i) => !i.onDesktop)),
+    [items, showOnDesktop],
+  )
+
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
     const filtered = q
-      ? items.filter(
+      ? visibleItems.filter(
           (i) =>
             i.title.toLowerCase().includes(q) ||
             i.id.toLowerCase().includes(q) ||
             (i.appName && i.appName.toLowerCase().includes(q)),
         )
-      : items
+      : visibleItems
 
     const map = new Map<string, AppGroup>()
     for (const item of filtered) {
@@ -77,16 +107,17 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
       map.get(key)!.items.push(item)
     }
 
-    // Icons (launch entries) first, then cards/status cells, each alphabetically
+    // On-wall locate items sit at the end of each group; within each bucket icons then cards, alphabetical
     for (const g of map.values()) {
       g.items.sort((a, b) => {
+        if (Boolean(a.onDesktop) !== Boolean(b.onDesktop)) return a.onDesktop ? 1 : -1
         if (a.kind !== b.kind) return a.kind === 'icon' ? -1 : 1
         return a.title.localeCompare(b.title)
       })
     }
 
     return [...map.values()]
-  }, [items, query])
+  }, [visibleItems, query])
 
   return (
     <aside
@@ -111,8 +142,8 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
         >
           <Icon name="library" size={13} />
           <span>{t('dashboard.library')}</span>
-          {items.length > 0 && (
-            <span className="ui-badge ui-badge--identity">{items.length}</span>
+          {visibleItems.length > 0 && (
+            <span className="ui-badge ui-badge--identity">{visibleItems.length}</span>
           )}
         </button>
         {customizePanel && (
@@ -137,39 +168,68 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
         customizePanel
       ) : (
         <>
-          <div className="border-b border-[var(--ink-line)] px-3 py-2">
+          <div className="flex items-center gap-2 border-b border-[var(--ink-line)] px-3 py-2">
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t('dashboard.library.searchPlaceholder')}
               aria-label={t('dashboard.library.searchAria')}
-              className="ui-input"
+              className="ui-input min-w-0 flex-1"
             />
+            <button
+              type="button"
+              onClick={() => setShowOnDesktop((v) => !v)}
+              aria-pressed={showOnDesktop}
+              data-lib-show-on-wall={showOnDesktop ? '1' : '0'}
+              title={t('dashboard.library.showOnWallTooltip')}
+              className={`shrink-0 rounded-[var(--radius)] border px-2 py-1 text-[11px] transition-colors ${
+                showOnDesktop
+                  ? 'border-[var(--ink-accent)] bg-[var(--ink-accent-quiet)] text-[var(--ink-accent-text)]'
+                  : 'border-[var(--ink-line)] bg-transparent text-[var(--ink-text-3)] hover:text-[var(--ink-text)]'
+              }`}
+            >
+              {t('dashboard.library.showOnWall')}
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-auto p-2">
-            {items.length === 0 ? (
+            {visibleItems.length === 0 ? (
               <div className="px-2 py-6 text-center ui-meta">
                 {t('dashboard.library.empty')}
               </div>
             ) : groups.length === 0 ? (
               <div className="px-2 py-6 text-center ui-meta">{t('dashboard.library.noMatch')}</div>
             ) : (
-              groups.map((group) => (
-                <section key={group.key} className="mb-3.5">
-                  <div className="flex items-center gap-1.5 px-1 pb-1.5 text-[11px] font-medium text-[var(--ink-text-3)]">
+              groups.map((group) => {
+                // Expand everything while searching so filtered items are never hidden.
+                const isCollapsed = !query.trim() && Boolean(collapsedGroups[group.key])
+                return (
+                <section key={group.key} className="mb-3.5" data-collapsed={isCollapsed ? '1' : undefined}>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.key)}
+                    aria-expanded={!isCollapsed}
+                    className="flex w-full items-center gap-1.5 rounded-[var(--radius)] px-1.5 py-1 text-[11px] font-medium text-[var(--ink-text-3)] hover:bg-[var(--ink-3)] hover:text-[var(--ink-text)] transition-colors"
+                  >
+                    <Icon name={isCollapsed ? 'chevronRight' : 'chevron'} size={12} className="shrink-0 text-[var(--ink-text-3)]" />
                     <ToolIcon icon={group.icon} fallback="folder" size={13} />
-                    <span className="truncate">{group.name}</span>
+                    <span className="truncate text-left">{group.name}</span>
                     <span className="ml-auto ui-mono">{group.items.length}</span>
-                  </div>
-                  <div className="space-y-1">
+                  </button>
+                  {!isCollapsed && (
+                  <div className="mt-1 space-y-1">
                     {group.items.map((item) => (
                       <button
                         key={item.id}
                         type="button"
                         data-library-item={item.id}
-                        draggable
+                        data-on-desktop={item.onDesktop ? '1' : undefined}
+                        draggable={!item.onDesktop}
                         onDragStart={(e) => {
+                          if (item.onDesktop) {
+                            e.preventDefault()
+                            return
+                          }
                           // Two payloads: the custom MIME this component reads, plus text/plain as a
                           // fallback that also makes the browser start the drag. The wall handles the drop.
                           e.dataTransfer.setData('application/x-ihub-component', item.id)
@@ -178,12 +238,18 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
                           setDragging(item.id)
                         }}
                         onDragEnd={() => setDragging(null)}
-                        onClick={() => onAdd(item.id)}
-                        title={t('dashboard.library.itemTooltip', { title: item.title })}
+                        onClick={() => (item.onDesktop ? onLocate?.(item.id) : onAdd(item.id))}
+                        title={
+                          item.onDesktop
+                            ? t('dashboard.library.locateTitle', { title: item.title, page: (item.pageIndex ?? 0) + 1 })
+                            : t('dashboard.library.itemTooltip', { title: item.title })
+                        }
                         className={`flex w-full items-center gap-2 rounded-[var(--radius)] border px-2 py-1.5 text-left transition-colors ${
                           dragging === item.id
                             ? 'border-[var(--ink-accent)] bg-[var(--ink-accent-quiet)] opacity-60'
-                            : 'border-[var(--ink-line)] bg-[var(--ink-3)] hover:bg-[var(--ink-4)]'
+                            : item.onDesktop
+                              ? 'border-[var(--ink-line)] bg-transparent opacity-65 hover:bg-[var(--ink-3)] hover:opacity-90'
+                              : 'border-[var(--ink-line)] bg-[var(--ink-3)] hover:bg-[var(--ink-4)]'
                         }`}
                       >
                         <ToolIcon icon={item.icon} fallback={item.kind === 'icon' ? 'plugin' : 'library'} size={14} />
@@ -191,14 +257,16 @@ export default function ComponentLibrary({ items, onAdd, customizePanel, inSideb
                           {item.title}
                         </span>
                         <span className="shrink-0 ui-badge">
-                          {item.kind === 'icon' ? t('dashboard.library.iconBadge') : item.sizeLabel}
+                          {item.onDesktop ? `P${(item.pageIndex ?? 0) + 1}` : item.sizeLabel}
                         </span>
-                        <Icon name="plus" size={12} className="shrink-0 text-[var(--ink-text-3)]" />
+                        <Icon name={item.onDesktop ? 'chevronRight' : 'plus'} size={12} className="shrink-0 text-[var(--ink-text-3)]" />
                       </button>
                     ))}
                   </div>
+                  )}
                 </section>
-              ))
+                )
+              })
             )}
           </div>
 

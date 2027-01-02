@@ -681,252 +681,236 @@ export default function App() {
     <div
       className="ui-shell"
       data-workbench
-      style={{ background: 'var(--ink-0)', color: 'var(--ink-text)', height: '100vh' }}
+      style={{ background: 'var(--ink-0)', color: 'var(--ink-text)', height: '100vh', display: 'flex', flexDirection: 'column' }}
     >
-      {/* Left sidebar is retired in favor of the top switcher bar; shown only as wall edit drawer host. */}
-      {isDashboardEditing && (
-        <aside className="ui-sidebar" data-edit-sidebar="1" aria-label={t('app.navMain')}>
-          <div className="ui-sidebar__brand flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <BrandMark className="ui-sidebar__mark shrink-0" />
-              <span className="ui-sidebar__name truncate">{appName}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditMode(false)
-                setCustomizeOpen(false)
-              }}
-              className="ui-btn ui-btn--ghost ui-btn--icon"
-              title={t('dashboard.done')}
-              aria-label={t('dashboard.done')}
-            >
-              <Icon name="close" size={15} />
-            </button>
-          </div>
-          <div ref={setSidebarEditHost} className="flex-1 min-h-0 flex flex-col overflow-hidden" />
-        </aside>
-      )}
-
-      {/* Main workbench area: slim top switcher bar + active view (no left host sidebar). */}
-      <main className="ui-main" data-wall-tool={isWallTool ? '' : undefined}>
-        <div className="ui-tooltopbar">
+      <div className="ui-tooltopbar">
+        <button
+          type="button"
+          className="ui-tooltopbar__brand"
+          onClick={() => handleSelectTool('dashboard')}
+          title={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
+          aria-label={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
+        >
+          <BrandMark className="ui-tooltopbar__mark" />
+          <span className="ui-tooltopbar__brandname">{appName}</span>
+        </button>
+        <div className="ui-tooltopbar__actions flex items-center gap-1">
           <button
             type="button"
-            className="ui-tooltopbar__brand"
-            onClick={() => handleSelectTool('dashboard')}
-            title={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
-            aria-label={lang === 'zh-CN' ? '回到信息桌面' : 'Back to info desktop'}
+            className="ui-tooltopbar__launcher"
+            onClick={openWebLauncher}
+            title={`${t('app.launcherTooltip')} (${formatHotkey(hotkey)})`}
           >
-            <BrandMark className="ui-tooltopbar__mark" />
-            <span className="ui-tooltopbar__brandname">{appName}</span>
+            <Icon name="search" size={13} />
+            <span>{lang === 'zh-CN' ? '启动器' : 'Launcher'}</span>
+            <kbd className="ui-tooltopbar__kbd">⌘K</kbd>
           </button>
-          <div className="ui-tooltopbar__actions flex items-center gap-1">
+          {activeTool?.panel && (
             <button
               type="button"
-              className="ui-tooltopbar__launcher"
-              onClick={openWebLauncher}
-              title={`${t('app.launcherTooltip')} (${formatHotkey(hotkey)})`}
-            >
-              <Icon name="search" size={13} />
-              <span>{lang === 'zh-CN' ? '启动器' : 'Launcher'}</span>
-              <kbd className="ui-tooltopbar__kbd">⌘K</kbd>
-            </button>
-            {activeTool?.panel && (
-              <button
-                type="button"
-                onClick={openActiveToolStandalone}
-                className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
-                title={t('app.openStandalone')}
-                aria-label={t('app.openStandalone')}
-              >
-                <Icon name="arrowUpRight" size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+              onClick={openActiveToolStandalone}
               className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
-              title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
-              aria-label={t('app.toggleTheme')}
+              title={t('app.openStandalone')}
+              aria-label={t('app.openStandalone')}
             >
-              <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={14} />
+              <Icon name="arrowUpRight" size={14} />
             </button>
+          )}
+          <button
+            type="button"
+            onClick={() => updatePrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))}
+            className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+            title={prefs.theme === 'dark' ? t('app.themeToLight') : t('app.themeToDark')}
+            aria-label={t('app.toggleTheme')}
+          >
+            <Icon name={prefs.theme === 'dark' ? 'sun' : 'moon'} size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
+              setLang(next)
+              void settingsApi.set('ui_language', next)
+            }}
+            className="ui-btn ui-btn--ghost text-[11px] px-1.5 h-7 shrink-0"
+            title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
+          >
+            {lang === 'zh-CN' ? 'EN' : '中文'}
+          </button>
+          <div className="ui-tooltopbar__switchwrap" ref={toolMenuRef}>
             <button
               type="button"
+              className="ui-tooltopbar__switch"
               onClick={() => {
-                const next = lang === 'zh-CN' ? 'en' : 'zh-CN'
-                setLang(next)
-                void settingsApi.set('ui_language', next)
+                setToolMenuOpen((o) => !o)
+                setToolMenuQuery('')
               }}
-              className="ui-btn ui-btn--ghost text-[11px] px-1.5 h-7 shrink-0"
-              title={lang === 'zh-CN' ? 'Switch to English' : '切换到简体中文'}
+              aria-expanded={toolMenuOpen}
+              aria-haspopup="menu"
+              title={`${lang === 'zh-CN' ? '应用列表 · 切换工具' : 'App list · Switch tool'}（${panelSwitchLabel}）`}
+              aria-label={lang === 'zh-CN' ? '应用列表' : 'App list'}
             >
-              {lang === 'zh-CN' ? 'EN' : '中文'}
+              <Icon name="grid" size={17} />
             </button>
-            <div className="ui-tooltopbar__switchwrap" ref={toolMenuRef}>
-              <button
-                type="button"
-                className="ui-tooltopbar__switch"
-                onClick={() => {
-                  setToolMenuOpen((o) => !o)
-                  setToolMenuQuery('')
-                }}
-                aria-expanded={toolMenuOpen}
-                aria-haspopup="menu"
-                title={`${lang === 'zh-CN' ? '应用列表 · 切换工具' : 'App list · Switch tool'}（${panelSwitchLabel}）`}
-                aria-label={lang === 'zh-CN' ? '应用列表' : 'App list'}
-              >
-                <Icon name="grid" size={17} />
-              </button>
-              {toolMenuOpen && (
-                <div className="ui-toolmenu" role="menu" aria-label={lang === 'zh-CN' ? '切换工具' : 'Switch tool'}>
-                  <div className="ui-toolmenu__search">
-                    <Icon name="search" size={13} className="text-[var(--ink-text-3)] shrink-0" />
-                    <input
-                      type="text"
-                      value={toolMenuQuery}
-                      onChange={(e) => setToolMenuQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          const first = e.currentTarget.closest('.ui-toolmenu')?.querySelector<HTMLButtonElement>('.ui-toolmenu__item')
-                          first?.click()
-                        }
+            {toolMenuOpen && (
+              <div className="ui-toolmenu" role="menu" aria-label={lang === 'zh-CN' ? '切换工具' : 'Switch tool'}>
+                <div className="ui-toolmenu__search">
+                  <Icon name="search" size={13} className="text-[var(--ink-text-3)] shrink-0" />
+                  <input
+                    type="text"
+                    value={toolMenuQuery}
+                    onChange={(e) => setToolMenuQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const first = e.currentTarget.closest('.ui-toolmenu')?.querySelector<HTMLButtonElement>('.ui-toolmenu__item')
+                        first?.click()
+                      }
+                    }}
+                    placeholder={lang === 'zh-CN' ? '搜索工具（名称 / 拼音）…' : 'Filter tools (name / pinyin)…'}
+                    autoFocus
+                  />
+                </div>
+                <div className="ui-toolmenu__list">
+                  {(!toolMenuQuery.trim() || matchScore(`${t('app.desktop')} dashboard`, toolMenuQuery) > 0) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`ui-toolmenu__item${isWallTool ? ' is-active' : ''}`}
+                      onClick={() => {
+                        handleSelectTool('dashboard')
+                        setToolMenuOpen(false)
+                        setToolMenuQuery('')
                       }}
-                      placeholder={lang === 'zh-CN' ? '搜索工具（名称 / 拼音）…' : 'Filter tools (name / pinyin)…'}
-                      autoFocus
-                    />
-                  </div>
-                  <div className="ui-toolmenu__list">
-                    {(!toolMenuQuery.trim() || matchScore(`${t('app.desktop')} dashboard`, toolMenuQuery) > 0) && (
+                    >
+                      <ToolIcon icon="dashboard" fallback="home" size={15} />
+                      <span>{t('app.desktop')}</span>
+                    </button>
+                  )}
+                  {menuToolsFiltered.map((tool) => {
+                    const active = viewMode === 'workbench' && activeToolId === tool.id
+                    return (
                       <button
+                        key={tool.id}
                         type="button"
                         role="menuitem"
-                        className={`ui-toolmenu__item${isWallTool ? ' is-active' : ''}`}
+                        className={`ui-toolmenu__item${active ? ' is-active' : ''}`}
                         onClick={() => {
-                          handleSelectTool('dashboard')
+                          handleSelectTool(tool.id)
                           setToolMenuOpen(false)
                           setToolMenuQuery('')
                         }}
                       >
-                        <ToolIcon icon="dashboard" fallback="home" size={15} />
-                        <span>{t('app.desktop')}</span>
+                        <ToolIcon icon={tool.app_icon || tool.icon} fallback="plugin" size={15} />
+                        <span className="truncate">{tool.name}</span>
                       </button>
-                    )}
-                    {menuToolsFiltered.map((tool) => {
-                      const active = viewMode === 'workbench' && activeToolId === tool.id
-                      return (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          role="menuitem"
-                          className={`ui-toolmenu__item${active ? ' is-active' : ''}`}
-                          onClick={() => {
-                            handleSelectTool(tool.id)
-                            setToolMenuOpen(false)
-                            setToolMenuQuery('')
-                          }}
-                        >
-                          <ToolIcon icon={tool.app_icon || tool.icon} fallback="plugin" size={15} />
-                          <span className="truncate">{tool.name}</span>
-                        </button>
-                      )
-                    })}
-                    {menuToolsFiltered.length === 0 && (
-                      <div className="px-2 py-3 text-center text-xs text-[var(--ink-text-3)]">
-                        {lang === 'zh-CN' ? '没有匹配的工具' : 'No matching tools'}
-                      </div>
-                    )}
-                  </div>
+                    )
+                  })}
+                  {menuToolsFiltered.length === 0 && (
+                    <div className="px-2 py-3 text-center text-xs text-[var(--ink-text-3)]">
+                      {lang === 'zh-CN' ? '没有匹配的工具' : 'No matching tools'}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-            {isWallTool && (
-              <button
-                type="button"
-                data-edit-trigger
-                onClick={() => {
-                  setCustomizeOpen(false)
-                  setEditMode(true)
-                }}
-                className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
-                title={t('dashboard.editTooltip')}
-                aria-label={t('dashboard.edit')}
-              >
-                <Icon name="edit" size={14} />
-              </button>
+              </div>
             )}
+          </div>
+          {isWallTool && (
             <button
               type="button"
-              onClick={() => setViewMode('settings')}
+              data-edit-trigger
+              onClick={() => {
+                setCustomizeOpen(false)
+                setEditMode(true)
+              }}
               className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
-              title={t('app.settingsTooltip')}
-              aria-label={t('app.settings')}
+              title={t('dashboard.editTooltip')}
+              aria-label={t('dashboard.edit')}
             >
-              <Icon name="settings" size={14} />
+              <Icon name="edit" size={14} />
             </button>
-          </div>
-        </div>
-
-        {isWallTool ? (
-          <section className="tool-page" data-tool-page="dashboard">
-            <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
-              <Dashboard
-                customize={customize}
-                tools={tools}
-                plugins={plugins}
-                registryNonce={registryNonce}
-                onOpenTool={handleSelectTool}
-                sidebarEditHost={sidebarEditHost}
-              />
-            </Suspense>
-          </section>
-        ) : (
-          <div
-            className={
-              !isIframePanelView
-                ? 'ui-plugin-stage'
-                : panelFlowMode ? 'ui-plugin-stage ui-plugin-stage--flow' : 'ui-plugin-stage ui-plugin-stage--app'
-            }
-            style={isIframePanelView && panelFrameLayout?.bg ? { background: panelFrameLayout.bg } : undefined}
+          )}
+          <button
+            type="button"
+            onClick={() => setViewMode('settings')}
+            className="ui-btn ui-btn--ghost ui-btn--icon h-7 w-7"
+            title={t('app.settingsTooltip')}
+            aria-label={t('app.settings')}
           >
-            <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
-              {activeToolId === 'clipboard' ? (
-                <div className="ui-plugin-canvas">
-                  <ClipboardPanel />
-                </div>
-              ) : activeTool?.panel ? (
-                <div className={panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}>
-                  <iframe
-                    key={activeTool.id}
-                    ref={panelIframeRef}
-                    src={activeTool.panel ?? ''}
-                    title={activeTool.name}
-                    onLoad={(e) => {
-                      postPanelTheme()
-                      try {
-                        const frameSrc = e.currentTarget.src
-                        const origin = new URL(frameSrc, window.location.origin).origin
-                        panelIframeRef.current?.contentWindow?.postMessage({ type: 'ihub:measure' }, origin)
-                      } catch {
-                        /* ignore */
-                      }
-                    }}
-                    className="tool-panel-frame"
-                    scrolling={panelFlowMode ? 'no' : undefined}
-                    style={panelFlowHeight ? { height: `${panelFlowHeight}px`, flex: 'none' } : undefined}
-                  />
-                </div>
-              ) : (
-                <div className="p-8 text-sm" style={{ color: 'var(--ink-text-2)' }}>
-                  {activeTool ? `${activeTool.name}: ${activeTool.description}` : ''}
-                </div>
-              )}
-            </Suspense>
-          </div>
-        )}
-      </main>
+            <Icon name="settings" size={14} />
+          </button>
+        </div>
+      </div>
 
+      <div className="ui-shell-body" style={{ display: 'flex', flex: '1 1 auto', minHeight: 0 }}>
+        {/* Left sidebar is retired in favor of the top switcher bar; shown only as wall edit drawer host. */}
+        {isDashboardEditing && (
+          <aside className="ui-sidebar" data-edit-sidebar="1" aria-label={t('app.navMain')}>
+              <div ref={setSidebarEditHost} className="flex-1 min-h-0 flex flex-col overflow-hidden" />
+          </aside>
+        )}
+
+        {/* Main workbench area: slim top switcher bar + active view (no left host sidebar). */}
+        <main className="ui-main" data-wall-tool={isWallTool ? '' : undefined} data-wall-editing={isDashboardEditing ? '' : undefined}>
+
+          {isWallTool ? (
+            <section className="tool-page" data-tool-page="dashboard">
+              <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
+                <Dashboard
+                  customize={customize}
+                  tools={tools}
+                  plugins={plugins}
+                  registryNonce={registryNonce}
+                  onOpenTool={handleSelectTool}
+                  sidebarEditHost={sidebarEditHost}
+                />
+              </Suspense>
+            </section>
+          ) : (
+            <div
+              className={
+                !isIframePanelView
+                  ? 'ui-plugin-stage'
+                  : panelFlowMode ? 'ui-plugin-stage ui-plugin-stage--flow' : 'ui-plugin-stage ui-plugin-stage--app'
+              }
+              style={isIframePanelView && panelFrameLayout?.bg ? { background: panelFrameLayout.bg } : undefined}
+            >
+              <Suspense fallback={<div className="p-8 text-sm" style={{ color: 'var(--ink-text-3)' }}>…</div>}>
+                {activeToolId === 'clipboard' ? (
+                  <div className="ui-plugin-canvas">
+                    <ClipboardPanel />
+                  </div>
+                ) : activeTool?.panel ? (
+                  <div className={panelFlowMode ? 'ui-plugin-canvas ui-plugin-canvas--flow' : 'ui-plugin-canvas ui-plugin-canvas--app'}>
+                    <iframe
+                      key={activeTool.id}
+                      ref={panelIframeRef}
+                      src={activeTool.panel ?? ''}
+                      title={activeTool.name}
+                      onLoad={(e) => {
+                        postPanelTheme()
+                        try {
+                          const frameSrc = e.currentTarget.src
+                          const origin = new URL(frameSrc, window.location.origin).origin
+                          panelIframeRef.current?.contentWindow?.postMessage({ type: 'ihub:measure' }, origin)
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      className="tool-panel-frame"
+                      scrolling={panelFlowMode ? 'no' : undefined}
+                      style={panelFlowHeight ? { height: `${panelFlowHeight}px`, flex: 'none' } : undefined}
+                    />
+                  </div>
+                ) : (
+                  <div className="p-8 text-sm" style={{ color: 'var(--ink-text-2)' }}>
+                    {activeTool ? `${activeTool.name}: ${activeTool.description}` : ''}
+                  </div>
+                )}
+              </Suspense>
+            </div>
+          )}
+        </main>
+      </div>
       {webLauncherOverlay}
 
       <DialogHost />

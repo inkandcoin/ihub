@@ -8,8 +8,7 @@
  *      status, packed into pages as shelves (page capacity = 12 cols × rowsPerPage); `zone/order`
  *      is only metadata for that order.
  *   2. **User-dragged entries** (panelPrefs.layout): page + in-page coordinates as stored, clamped
- *      to the current column count before rendering. Icons and folders are always normalized to
- *      exactly one 1×1 slot; only cells may be resized.
+ *      to the current column count before rendering. Folders are always normalized to one 1×1 slot; cells, bookmarks and app/capsule icons are resizable.
  *   3. **Folders** (panelPrefs.folders): members are not rendered individually; the folder takes
  *      one slot itself (`folder:<id>`).
  *
@@ -366,7 +365,7 @@ export function toBaseEntry(
   cols: number,
   kind: ItemKind,
 ): WallLayoutEntry {
-  const scalable = kind === 'cell' || kind === 'bookmark'
+  const scalable = kind !== 'folder'
   const fixed = scalable ? entry : fixedIconEntry(entry)
   if (cols === BASE_COLS || cols <= 0) return fixed
   const k = BASE_COLS / cols
@@ -384,7 +383,7 @@ export function toBaseEntry(
  *
  * - hidden cells/icons and folder members are not rendered; folder tiles are always visible,
  *   because dissolving a folder (not hiding it) is its removal path;
- * - icons/folders are forced to 1×1, regardless of any stale size preference or layout entry;
+ * - folders are fixed to 1×1; app/capsule icons and bookmarks keep their stored resizable footprint;
  * - wide screens (12 cols) clamp the stored coordinates; narrow screens (6/3 cols) go through
  *   `reflow`.
  */
@@ -417,12 +416,8 @@ export function visibleItems(opts: {
   for (const i of icons) {
     const entry = entries[i.id]
     if (!entry || hiddenSet.has(i.id) || memberSet.has(i.id)) continue
-    if (isBookmarkId(i.id)) {
-      // Bookmarks are resizable cards: keep their stored footprint and let them render adaptively.
-      items.push({ id: i.id, entry, kind: 'bookmark' })
-    } else {
-      items.push({ id: i.id, entry: fixedIconEntry(entry), kind: 'icon' })
-    }
+    // Bookmarks and app/capsule icons are all resizable cards: keep their stored footprint.
+    items.push({ id: i.id, entry, kind: isBookmarkId(i.id) ? 'bookmark' : 'icon' })
   }
   for (const f of folders) {
     const id = folderTileId(f.id)
