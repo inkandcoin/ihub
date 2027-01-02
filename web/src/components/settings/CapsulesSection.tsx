@@ -64,7 +64,7 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error')
     }
-  }, [notify])
+  }, [notify, zh])
 
   const loadMarket = useCallback(async () => {
     try {
@@ -79,8 +79,10 @@ export default function CapsulesSection({ zh, notify, runMgmt }: Props) {
 
   useEffect(() => {
     void loadList()
+  }, [loadList])
+  useEffect(() => {
     void loadMarket()
-  }, [loadList, loadMarket])
+  }, [loadMarket])
 
   const wrap = (fn: () => Promise<void>) =>
     runMgmt(async () => {

@@ -56,3 +56,31 @@ func TestCapsuleAtomicWriteETagAndBackup(t *testing.T) {
 		t.Fatalf("unexpected backup content: %q", string(bakBytes))
 	}
 }
+
+func TestScrapeLocalizedCapsuleTitle(t *testing.T) {
+	root := t.TempDir()
+	store := NewStore(root)
+	html := `<!doctype html><html lang="zh-CN"><head>
+<title>默认名称</title>
+<meta name="ihub-capsule-title" lang="en" content="English Name">
+<meta name="ihub-capsule-title" lang="zh-CN" content="中文名称">
+<meta name="ihub-capsule-description" lang="en" content="English description">
+<meta name="ihub-capsule-description" lang="zh-CN" content="中文描述">
+</head><body></body></html>`
+	if err := os.WriteFile(filepath.Join(root, "demo.html"), []byte(html), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ms := NewMetaStore(filepath.Join(t.TempDir(), "capsules.json"))
+	if title, _, desc := ms.Scrape(store, "demo.html", "en"); title != "English Name" || desc != "English description" {
+		t.Fatalf("en scrape = %q / %q", title, desc)
+	}
+	if title, _, desc := ms.Scrape(store, "demo.html", "zh-CN"); title != "中文名称" || desc != "中文描述" {
+		t.Fatalf("zh scrape = %q / %q", title, desc)
+	}
+	if title, _, _ := ms.Scrape(store, "demo.html", "fr-FR"); title != "English Name" {
+		t.Fatalf("fallback title = %q", title)
+	}
+	if title, _, _ := ms.Scrape(store, "demo.html"); title != "默认名称" {
+		t.Fatalf("default title = %q", title)
+	}
+}

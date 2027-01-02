@@ -47,11 +47,13 @@ type MetaStore struct {
 }
 
 type scrapeCache struct {
-	mtime int64
-	size  int64
-	title string
-	icon  string
-	desc  string
+	mtime  int64
+	size   int64
+	title  string
+	icon   string
+	desc   string
+	titles map[string]string
+	descs  map[string]string
 }
 
 // NewMetaStore creates a metadata store backed by path (typically state/capsules.json).
@@ -217,7 +219,9 @@ func metaContent(head, key, val string) string {
 
 // Scrape extracts <title>/og:title, favicon and description from a capsule entry (first 64 KiB,
 // cached by mtime+size). Relative favicon files inside the library (<=64 KiB) are inlined as data: URIs.
-func (m *MetaStore) Scrape(s *Store, rel string) (title, icon, desc string) {
+// Optional localized titles use <meta name="ihub-capsule-title" lang="en|zh-CN" content="...">;
+// when locale is supplied the best matching localized title wins over <title>.
+func (m *MetaStore) Scrape(s *Store, rel string, locale ...string) (title, icon, desc string) {
 	target, err := s.ResolveSafe(rel)
 	if err != nil {
 		return "", "", ""
@@ -226,28 +230,74 @@ func (m *MetaStore) Scrape(s *Store, rel string) (title, icon, desc string) {
 	if err != nil || st.IsDir() {
 		return "", "", ""
 	}
+	loc := ""
+	if len(locale) > 0 {
+		loc = locale[0]
+	}
 
 	m.mu.Lock()
 	if c, ok := m.cache[target]; ok && c.mtime == st.ModTime().UnixNano() && c.size == st.Size() {
 		m.mu.Unlock()
-		return c.title, c.icon, c.desc
+		return pickLocalizedText(c.titles, c.title, loc), c.icon, pickLocalizedText(c.descs, c.desc, loc)
 	}
 	m.mu.Unlock()
 
-	title, icon, desc = scrapeFile(s, target)
+	var titles, descs map[string]string
+	title, icon, desc, titles, descs = scrapeFile(s, target)
 	m.mu.Lock()
 	if len(m.cache) > 512 {
 		m.cache = map[string]scrapeCache{}
 	}
-	m.cache[target] = scrapeCache{mtime: st.ModTime().UnixNano(), size: st.Size(), title: title, icon: icon, desc: desc}
+	m.cache[target] = scrapeCache{mtime: st.ModTime().UnixNano(), size: st.Size(), title: title, icon: icon, desc: desc, titles: titles, descs: descs}
 	m.mu.Unlock()
-	return title, icon, desc
+	return pickLocalizedText(titles, title, loc), icon, pickLocalizedText(descs, desc, loc)
 }
 
-func scrapeFile(s *Store, target string) (string, string, string) {
+func pickLocalizedText(titles map[string]string, fallback, locale string) string {
+	if len(titles) == 0 {
+		return fallback
+	}
+	loc := strings.ToLower(strings.TrimSpace(locale))
+	if loc == "" {
+		return fallback
+	}
+	{
+		for k, v := range titles {
+			if strings.ToLower(strings.TrimSpace(k)) == loc && strings.TrimSpace(v) != "" {
+				return v
+			}
+		}
+		primary := loc
+		if i := strings.IndexByte(primary, '-'); i > 0 {
+			primary = primary[:i]
+		}
+		for k, v := range titles {
+			kl := strings.ToLower(strings.TrimSpace(k))
+			if (kl == primary || strings.HasPrefix(kl, primary+"-")) && strings.TrimSpace(v) != "" {
+				return v
+			}
+		}
+	}
+	for _, k := range []string{"en", "en-us"} {
+		if v, ok := titles[k]; ok && strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	for _, v := range titles {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func scrapeFile(s *Store, target string) (string, string, string, map[string]string, map[string]string) {
 	f, err := os.Open(target)
 	if err != nil {
-		return "", "", ""
+		return "", "", "", nil, nil
 	}
 	defer f.Close()
 	raw, _ := io.ReadAll(io.LimitReader(f, 64*1024))
@@ -262,6 +312,24 @@ func scrapeFile(s *Store, target string) (string, string, string) {
 	}
 	if title == "" {
 		title = metaContent(head, "name", "application-name")
+	}
+	titles := map[string]string{}
+	descs := map[string]string{}
+	for _, tag := range metaRe.FindAllString(head, -1) {
+		name := strings.ToLower(strings.TrimSpace(attrValue(tag, "name")))
+		if name != "ihub-capsule-title" && name != "ihub-capsule-description" {
+			continue
+		}
+		content := html.UnescapeString(strings.TrimSpace(attrValue(tag, "content")))
+		lang := strings.TrimSpace(attrValue(tag, "lang"))
+		if content == "" || lang == "" {
+			continue
+		}
+		if name == "ihub-capsule-title" {
+			titles[lang] = content
+		} else {
+			descs[lang] = content
+		}
 	}
 	desc := metaContent(head, "name", "description")
 	if desc == "" {
@@ -282,7 +350,7 @@ func scrapeFile(s *Store, target string) (string, string, string) {
 			}
 		}
 	}
-	return title, icon, desc
+	return title, icon, desc, titles, descs
 }
 
 func inlineLocalIcon(s *Store, entryPath, href string) string {

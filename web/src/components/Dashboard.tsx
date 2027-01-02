@@ -31,7 +31,7 @@ import { ToolIcon } from './icons/ToolIcon'
 import PanelCustomize from './PanelCustomize'
 import ComponentLibrary, { type LibraryItem } from './ComponentLibrary'
 import { uiConfirm, uiPrompt } from './DialogHost'
-import { vaultCapsuleTitle } from './Launcher'
+import { vaultCapsuleDescription, vaultCapsuleTitle } from './Launcher'
 import type {
   CardSize,
   PackingMode,
@@ -1519,7 +1519,7 @@ export default function Dashboard({
   /** Host sidebar container into which the edit drawer is portaled */
   sidebarEditHost?: HTMLElement | null
 }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const toolIconMap = useMemo(() => {
     const map = new Map<string, string>()
     for (const tool of tools) {
@@ -1546,6 +1546,18 @@ export default function Dashboard({
 
   /** Library HTML capsules (icon source): best-effort — if unreadable, draw nothing; the wall still works */
   const [vaultCapsules, setVaultCapsules] = useState<VaultCapsule[]>([])
+  useEffect(() => {
+    let alive = true
+    void capsules
+      .list()
+      .then((res) => {
+        if (alive) setVaultCapsules(res.capsules.filter((c) => c.enabled !== false))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [lang])
   /** Single-URL bookmarks (capsule-style 1×1 icon tiles with website favicons) */
   const [bookmarks, setBookmarks] = useState<CardEntry[]>([])
 
@@ -1752,7 +1764,7 @@ export default function Dashboard({
       icon: a.icon?.trim() || 'capsule',
       href: a.url,
       kind: 'capsule' as const,
-      description: (a.description || '').trim() || bookmarkHostname(a.url),
+      description: vaultCapsuleDescription(a),
     })),
     ...bookmarks.map<IconTileData>((b) => {
       const href = pickBookmarkHref(b)

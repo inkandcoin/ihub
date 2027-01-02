@@ -41,7 +41,7 @@ import {
 } from '../frecency'
 import { Icon, type IconName } from './icons/Icon'
 import { isImageIcon, ToolIcon } from './icons/ToolIcon'
-import { useI18n } from '../i18n'
+import { t as translate, useI18n } from '../i18n'
 import QuickPanelHost from './QuickPanelHost'
 import { buildStagePayload } from '../quickPanelBridge'
 
@@ -196,6 +196,12 @@ type SearchItem =
  * extension; `index.html` (one directory per capsule) uses the directory name so the list
  * does not fill up with rows all called "index". Display only — URLs always come from `url`.
  */
+export function vaultCapsuleDescription(capsule: VaultCapsule, fallback = ''): string {
+  const desc = (capsule.description || '').trim()
+  if (desc) return desc
+  return fallback || translate('launcher.capsuleFallback')
+}
+
 export function vaultCapsuleTitle(capsule: VaultCapsule): string {
   const named = (capsule.title || '').trim()
   if (named) return named
@@ -225,7 +231,7 @@ export default function Launcher({
   recentTools,
   onToggleFavorite,
 }: LauncherProps) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [query, setQuery] = useState('')
   const [apps, setApps] = useState<MacApp[]>([])
   /** Library HTML capsules (`/api/capsules`, capsules_dir is auto-scanned: no manifest, just drop files in) */
@@ -380,7 +386,7 @@ export default function Launcher({
       alive = false
       window.removeEventListener('focus', load)
     }
-  }, [])
+  }, [lang])
 
   // The output panel can take focus (clicking its text, a chip, a button), in which case the input's
   // keydown never fires. Catch Escape during the capture phase so it still closes the panel — and so
@@ -644,6 +650,13 @@ export default function Launcher({
   }, [builtinTools, favoriteTools, recentTools, usageState.frecency])
 
   const favoriteSet = useMemo(() => new Set(favoriteTools ?? []), [favoriteTools])
+  const favoriteCapsuleOrder = useMemo(() => {
+    const order = new Map<string, number>()
+    ;(favoriteTools ?? []).forEach((id, index) => {
+      if (id.startsWith('capsule:')) order.set(id.slice('capsule:'.length), index)
+    })
+    return order
+  }, [favoriteTools])
 
   // Build the result list from the query
   const { matchedItems } = useMemo(() => {
@@ -844,17 +857,21 @@ export default function Launcher({
         const base = matchScore(title, q, keywords)
         const entry = usageState.frecency[`capsule:${capsule.relpath}`]
         const score = q ? blendMatchWithFrecency(base, entry) : base > 0 ? base + frecencyScore(entry) : 0
-        return { capsule, score, idx }
+        const favPos = favoriteCapsuleOrder.get(capsule.relpath)
+        return { capsule, score, idx, favPos: favPos ?? Number.MAX_SAFE_INTEGER }
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+      .sort((a, b) => {
+        if (a.favPos !== b.favPos) return a.favPos - b.favPos
+        return b.score !== a.score ? b.score - a.score : a.idx - b.idx
+      })
     for (const { capsule } of scoredCapsules) {
       const title = vaultCapsuleTitle(capsule)
       items.push({
         type: 'vault_capsule',
         id: `vault_${capsule.relpath}`,
         title,
-        subtitle: capsule.relpath,
+        subtitle: vaultCapsuleDescription(capsule),
         icon: 'capsule',
         iconSrc: capsule.icon || undefined,
         capsule,
@@ -883,7 +900,7 @@ export default function Launcher({
     }
 
     return { matchedItems: items }
-  }, [query, orderedBuiltinTools, vaultCapsules, apps, onSelectTool, onOpenSettings, t, commands, parsedCommand, inCommandMode, stageTool, recentClip, usageState.frecency])
+  }, [query, orderedBuiltinTools, vaultCapsules, apps, onSelectTool, onOpenSettings, t, commands, parsedCommand, inCommandMode, stageTool, recentClip, usageState.frecency, favoriteCapsuleOrder])
 
   useEffect(() => {
     setSelectedIndex(0)
@@ -1723,6 +1740,16 @@ export default function Launcher({
       }
     } else if (selectedItem.type === 'vault_capsule') {
       const cap = selectedItem.capsule
+      if (onToggleFavorite) {
+        const favId = `capsule:${cap.relpath}`
+        const isFav = favoriteSet.has(favId)
+        actions.push({
+          id: 'cap_fav',
+          label: isFav ? t('launcher.actionToggleFavoriteRemove') : t('launcher.actionToggleFavoriteAdd'),
+          icon: 'star',
+          run: () => onToggleFavorite(favId),
+        })
+      }
       actions.push({
         id: 'cap_open',
         label: t('launcher.open'),
@@ -2321,7 +2348,7 @@ export default function Launcher({
         </div>
       )}
 
-      <div ref={listRef} className="ui-launcher__list flex-1 overflow-y-auto p-2 space-y-0.5 min-h-[300px] max-h-[400px]">
+      <div ref={listRef} className="ui-launcher__list flex-1 min-h-0 overflow-y-auto p-2 space-y-0.5">
         {matchedItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-[var(--ink-text-3)] text-sm gap-1">
             <Icon name="search" size={20} className="mb-1 opacity-60" />
@@ -2443,37 +2470,31 @@ export default function Launcher({
                   </div>
                 )}
 
-                {item.type === 'builtin_tool' && onToggleFavorite && (
-                  <button
-                    type="button"
-                    className={`ui-launcher__star ${
-                      favoriteSet.has(item.tool.id) ? 'is-fav' : ''
-                    }`}
-                    data-favorite-toggle={item.tool.id}
-                    aria-pressed={favoriteSet.has(item.tool.id)}
-                    aria-label={
-                      favoriteSet.has(item.tool.id)
-                        ? t('launcher.unfavoriteTooltip')
-                        : t('launcher.favoriteTooltip')
-                    }
-                    title={
-                      favoriteSet.has(item.tool.id)
-                        ? t('launcher.unfavoriteTooltip')
-                        : t('launcher.favoriteTooltip')
-                    }
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onToggleFavorite(item.tool.id)
-                    }}
-                  >
-                    <Icon
-                      name="star"
-                      size={14}
-                      {...(favoriteSet.has(item.tool.id) ? { fill: 'currentColor' } : {})}
-                    />
-                  </button>
-                )}
+                {(item.type === 'builtin_tool' || item.type === 'vault_capsule') && onToggleFavorite && (() => {
+                  const favId = item.type === 'builtin_tool' ? item.tool.id : `capsule:${item.capsule.relpath}`
+                  const isFav = favoriteSet.has(favId)
+                  return (
+                    <button
+                      type="button"
+                      className={`ui-launcher__star ${isFav ? 'is-fav' : ''}`}
+                      data-favorite-toggle={favId}
+                      aria-pressed={isFav}
+                      aria-label={
+                        isFav ? t('launcher.unfavoriteTooltip') : t('launcher.favoriteTooltip')
+                      }
+                      title={
+                        isFav ? t('launcher.unfavoriteTooltip') : t('launcher.favoriteTooltip')
+                      }
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onToggleFavorite(favId)
+                      }}
+                    >
+                      <Icon name="star" size={14} {...(isFav ? { fill: 'currentColor' } : {})} />
+                    </button>
+                  )
+                })()}
               </div>
             )
           })

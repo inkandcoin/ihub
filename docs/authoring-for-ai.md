@@ -23,6 +23,8 @@ ihub plugin link ./my-plugin
 ## 2. Single-File HTML Capsule Contract
 
 Drop any `.html` file or `<id>/index.html` into `~/.ihub/capsules/`. Zero manifest required.
+For a capsule name that follows the active UI language, add localized title meta tags (the best matching one wins over `<title>`):
+`<meta name="ihub-capsule-title" lang="en" content="My Tool">` and `<meta name="ihub-capsule-title" lang="zh-CN" content="我的工具">`. Descriptions follow the same pattern with `ihub-capsule-description`.
 
 Include the host kit for theme sync + ETag-safe atomic persistence (`./data/state.json` with automatic `.bak` recovery):
 

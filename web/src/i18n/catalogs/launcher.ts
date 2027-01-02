@@ -39,6 +39,7 @@ export const en = {
   // Row badges / hints
   'launcher.badgeTool': 'Tool',
   'launcher.badgeCapsule': 'Capsule',
+  'launcher.capsuleFallback': 'Local offline HTML capsule',
   'launcher.badgeAction': 'Action',
   'launcher.badgeApp': 'App',
   'launcher.badgeCommand': 'Command',
@@ -160,6 +161,7 @@ export const zhCN = {
   // Row badges / hints
   'launcher.badgeTool': '工具',
   'launcher.badgeCapsule': '胶囊',
+  'launcher.capsuleFallback': '本地离线 HTML 胶囊',
   'launcher.badgeAction': '动作',
   'launcher.badgeApp': '应用',
   'launcher.badgeCommand': '命令',

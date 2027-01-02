@@ -1,5 +1,5 @@
 // Lean Go HTTP API client for ihub (management writes protected by host management token).
-import { t } from './i18n'
+import { getLang, t } from './i18n'
 import { apiUrl } from './backendUrl'
 import type { LauncherCommand } from './commandPalette'
 import type { LauncherUsageState } from './frecency'
@@ -761,7 +761,7 @@ export const capsules = {
         enabled?: boolean
         meta?: CapsuleMeta
       }>
-    }>('/api/capsules')
+    }>(`/api/capsules?locale=${encodeURIComponent(getLang())}`)
     const mapped: VaultCapsule[] = (raw.capsules ?? []).map((c) => ({
       scope: c.path,
       relpath: c.path,

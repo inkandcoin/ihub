@@ -62,9 +62,9 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 		return cfg.Capsules.Enabled == nil || *cfg.Capsules.Enabled
 	}
 
-	buildItem := func(e capsule.Entry) richCapsule {
+	buildItem := func(e capsule.Entry, locale string) richCapsule {
 		m := metaStore.GetEntry(e.Path)
-		sTitle, sIcon, sDesc := metaStore.Scrape(deps.Capsules, e.Path)
+		sTitle, sIcon, sDesc := metaStore.Scrape(deps.Capsules, e.Path, locale)
 		title := m.Title
 		if title == "" {
 			title = sTitle
@@ -120,11 +120,11 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 		}
 	}
 
-	allItems := func() []richCapsule {
+	allItems := func(locale string) []richCapsule {
 		list := deps.Capsules.List()
 		out := make([]richCapsule, 0, len(list))
 		for _, e := range list {
-			out = append(out, buildItem(e))
+			out = append(out, buildItem(e, locale))
 		}
 		sort.Slice(out, func(i, j int) bool {
 			oi, oj := out[i].Order, out[j].Order
@@ -139,18 +139,18 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 		return out
 	}
 
-	findItem := func(rel string) (richCapsule, bool) {
+	findItem := func(rel, locale string) (richCapsule, bool) {
 		rel = filepath.ToSlash(rel)
 		for _, e := range deps.Capsules.List() {
 			if e.Path == rel {
-				return buildItem(e), true
+				return buildItem(e, locale), true
 			}
 		}
 		return richCapsule{}, false
 	}
 
 	existsEntry := func(rel string) bool {
-		_, ok := findItem(rel)
+		_, ok := findItem(rel, "")
 		return ok
 	}
 
@@ -211,7 +211,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 		return nil
 	}
 
-	libraryInfo := func() map[string]any {
+	libraryInfo := func(locale string) map[string]any {
 		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
 		enabled := cfg.Capsules.Enabled == nil || *cfg.Capsules.Enabled
 		root := deps.Capsules.Root()
@@ -231,7 +231,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			problemDetail = root
 		}
 
-		items := allItems()
+		items := allItems(locale)
 		valid := make(map[string]bool, len(items))
 		for _, it := range items {
 			valid[it.Path] = true
@@ -266,16 +266,17 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 	}
 
 	api.HandleFunc("GET /api/capsules", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, libraryInfo())
+		writeJSON(w, http.StatusOK, libraryInfo(localeOf(r)))
 	})
 
 	api.HandleFunc("GET /api/capsules/market", func(w http.ResponseWriter, r *http.Request) {
+		locale := localeOf(r)
 		catalog, err := capsule.FetchCatalog(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error(), "capsules": []any{}})
 			return
 		}
-		installed := allItems()
+		installed := allItems(locale)
 		byRepo := map[string]richCapsule{}
 		byID := map[string]richCapsule{}
 		for _, it := range installed {
@@ -351,7 +352,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		item, _ := findItem(res.Relpath)
+		item, _ := findItem(res.Relpath, locale)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"result":  res,
@@ -360,13 +361,14 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 	}))
 
 	api.HandleFunc("POST /api/capsules/check-updates", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		locale := localeOf(r)
 		var body struct {
 			Relpath string `json:"relpath"`
 		}
 		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body)
 		onlyRel := filepath.ToSlash(strings.TrimSpace(body.Relpath))
 		results := map[string]capsule.UpdateStatus{}
-		for _, it := range allItems() {
+		for _, it := range allItems(locale) {
 			if onlyRel != "" && it.Path != onlyRel {
 				continue
 			}
@@ -466,7 +468,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 				if strings.HasSuffix(strings.ToLower(relIn), ".html") || strings.HasSuffix(strings.ToLower(relIn), ".htm") {
 					relSlash := filepath.ToSlash(relIn)
 					applyOptionalMeta(metaStore, relSlash, body.Meta)
-					item, _ := findItem(relSlash)
+					item, _ := findItem(relSlash, locale)
 					writeJSON(w, http.StatusOK, map[string]any{
 						"ok": true, "unchanged": true, "replaced": false, "relpath": relSlash,
 						"path": relSlash, "bytes": len(mustRead(abs)), "capsules_dir": root, "capsule": item,
@@ -541,7 +543,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			}
 		}
 		applyOptionalMeta(metaStore, name, body.Meta)
-		item, _ := findItem(name)
+		item, _ := findItem(name, locale)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,
 			"relpath":      name,
@@ -597,7 +599,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 				writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
-			item, _ := findItem(res.Relpath)
+			item, _ := findItem(res.Relpath, locale)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":      true,
 				"relpath": res.Relpath,
@@ -692,7 +694,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		item, _ := findItem(rel)
+		item, _ := findItem(rel, locale)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"relpath": rel,
@@ -731,7 +733,7 @@ func registerCapsuleRoutes(api *http.ServeMux, deps Dependencies) {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		item, _ := findItem(rel)
+		item, _ := findItem(rel, locale)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "capsule": item})
 	}))
 
