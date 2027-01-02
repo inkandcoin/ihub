@@ -429,6 +429,10 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 				}
 			}
 		}
+		var accepts []string
+		if mf.Launcher != nil && len(mf.Launcher.Accepts) > 0 {
+			accepts = append([]string(nil), mf.Launcher.Accepts...)
+		}
 		out = append(out, Info{
 			ID:                        mf.ID,
 			Version:                   mf.Version,
@@ -444,6 +448,7 @@ func (m *Manager) List(locale, hostBaseURL string) []Info {
 			HasPanel:                  hasPanel,
 			PanelURL:                  panelURL,
 			QuickPanelURL:             quickPanelURL,
+			Accepts:                   accepts,
 			Transport:                 effectiveTransport(mf.Transport),
 			CacheTTLSeconds:           mf.CacheTTLSeconds,
 			IdleTimeoutSeconds:        idle,

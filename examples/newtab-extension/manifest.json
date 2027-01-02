@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "ihub New Tab",
+  "version": "0.1.0",
+  "description": "Open your local ihub Information Wall on every new browser tab.",
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "permissions": ["storage"]
+}

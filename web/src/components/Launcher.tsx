@@ -1,9 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { desktopBridge, formatHotkey, isNativeLauncherView, type MacApp } from '../desktopBridge'
-import { capsules as vaultCapsulesApi, api, type CommandRunResult, type VaultCapsule } from '../api'
+import {
+  capsules as vaultCapsulesApi,
+  api,
+  clipboardApi,
+  requestQuickPaste,
+  type CommandRunResult,
+  type VaultCapsule,
+} from '../api'
 import { apiUrl } from '../backendUrl'
 import {
   extractCommandListItems,
+  isDeclarativeRenderMode,
+  parseMarkdownBlocks,
   type CommandListItem,
 } from '../commandResult'
 import {
@@ -18,7 +27,19 @@ import {
   type ParsedCommand,
 } from '../commandPalette'
 import { matchScore } from '../searchUtils'
-import { Icon } from './icons/Icon'
+import { evaluateInstantAnswer, type InstantAnswer } from '../instantAnswer'
+import {
+  buildContextSuggestions,
+  detectClipboardKinds,
+  type ContextSuggestion,
+  type RecentClipboardSnapshot,
+} from '../contextSuggest'
+import {
+  blendMatchWithFrecency,
+  frecencyScore,
+  type LauncherUsageState,
+} from '../frecency'
+import { Icon, type IconName } from './icons/Icon'
 import { isImageIcon, ToolIcon } from './icons/ToolIcon'
 import { useI18n } from '../i18n'
 import QuickPanelHost from './QuickPanelHost'
@@ -39,6 +60,8 @@ export interface BuiltinToolItem {
   panel?: string
   /** Optional compact launcher quick-panel HTML URL */
   quick_panel?: string
+  /** Optional clipboard/context kinds declared via `manifest.json -> launcher.accepts` */
+  accepts?: string[]
 }
 
 interface LauncherProps {
@@ -80,6 +103,24 @@ const DESKTOP_QUERIES = ['桌面', 'zhuomian', '主屏', 'desktop', 'home', '信
 const CAPSULES_QUERIES = ['胶囊', '胶囊库', 'jiaonang', 'jiaonangku', 'jn', 'capsule', 'capsules']
 
 type SearchItem =
+  | {
+      type: 'instant_answer'
+      id: string
+      title: string
+      subtitle: string
+      icon: IconName
+      answer: InstantAnswer
+    }
+  | {
+      type: 'context_suggestion'
+      id: string
+      title: string
+      subtitle: string
+      icon: string
+      app_icon?: string
+      swatch?: string
+      suggestion: ContextSuggestion
+    }
   | {
       type: 'quick_action'
       id: string
@@ -218,10 +259,81 @@ export default function Launcher({
   const [submitNonce, setSubmitNonce] = useState(0)
   const [navSignal, setNavSignal] = useState<{ nonce: number; dir: 1 | -1 } | undefined>(undefined)
   const [imeComposing, setImeComposing] = useState(false)
+  /** Latest clipboard entry (refreshed on mount/focus/reset) for zero-friction context suggestions */
+  const [recentClip, setRecentClip] = useState<RecentClipboardSnapshot | null>(null)
+  /** Persistent frecency & command history from ~/.ihub/state/launcher_usage.json */
+  const [usageState, setUsageState] = useState<LauncherUsageState>({
+    frecency: {},
+    command_history: {},
+  })
+  /** Short-lived copy feedback shown in the footer */
+  const [copiedToast, setCopiedToast] = useState('')
+  const copyToastTimerRef = useRef<number | null>(null)
+  /** Secondary Action Sheet (⌘K / → / right-click) for the currently selected row */
+  const [actionSheetOpen, setActionSheetOpen] = useState(false)
+  const [actionSheetIndex, setActionSheetIndex] = useState(0)
+  /** Command-mode history navigation (-1 = draft, 0..N-1 = newest..oldest) */
+  const [historyCursor, setHistoryCursor] = useState(-1)
+  const historyDraftRef = useRef('')
+
+  const flashCopiedToast = useCallback(
+    (msg?: string) => {
+      if (copyToastTimerRef.current) window.clearTimeout(copyToastTimerRef.current)
+      setCopiedToast(msg || t('launcher.copiedToast'))
+      copyToastTimerRef.current = window.setTimeout(() => {
+        setCopiedToast('')
+        copyToastTimerRef.current = null
+      }, 1400)
+    },
+    [t],
+  )
+
+  useEffect(() => {
+    return () => {
+      if (copyToastTimerRef.current) window.clearTimeout(copyToastTimerRef.current)
+    }
+  }, [])
+
+  const copyTextWithFeedback = useCallback(
+    async (text: string, toastMsg?: string) => {
+      try {
+        await navigator.clipboard.writeText(text)
+        flashCopiedToast(toastMsg)
+      } catch {
+        // Fallback via host clipboard endpoint when WebKit denies navigator.clipboard
+        try {
+          await requestQuickPaste(text, false)
+          flashCopiedToast(toastMsg)
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [flashCopiedToast],
+  )
+
+  const recordUsage = useCallback((key: string) => {
+    if (!key) return
+    const nowSec = Math.floor(Date.now() / 1000)
+    setUsageState((prev) => ({
+      ...prev,
+      frecency: {
+        ...prev.frecency,
+        [key]: { count: (prev.frecency[key]?.count ?? 0) + 1, last_used: nowSec },
+      },
+    }))
+    void api
+      .recordLauncherHit(key)
+      .then((res) => {
+        setUsageState({ frecency: res.frecency ?? {}, command_history: res.command_history ?? {} })
+      })
+      .catch(() => {})
+  }, [])
 
   // Editing the line makes the previous output stale: collapse it as soon as the text changes.
   useEffect(() => {
     setResult(null)
+    setActionSheetOpen(false)
   }, [query])
 
   useEffect(() => {
@@ -347,8 +459,66 @@ export default function Launcher({
     setResult(null)
     setOpenError('')
     setStageTool(null)
+    setActionSheetOpen(false)
+    setHistoryCursor(-1)
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [resetNonce])
+
+  // Refresh latest clipboard snapshot for smart context suggestions (mount, focus, new session).
+  useEffect(() => {
+    let alive = true
+    const loadClip = async () => {
+      try {
+        const res = await clipboardApi.list({ limit: 1 })
+        if (!alive) return
+        const first = res.items?.[0]
+        setRecentClip(
+          first
+            ? {
+                id: first.id,
+                kind: first.kind,
+                content: first.content,
+                preview: first.preview,
+                updated_at: first.updated_at,
+                source_app: first.source_app,
+              }
+            : null,
+        )
+      } catch {
+        if (alive) setRecentClip(null)
+      }
+    }
+    void loadClip()
+    window.addEventListener('focus', loadClip)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', loadClip)
+    }
+  }, [resetNonce])
+
+  // Load persistent frecency & command history from ~/.ihub/state/launcher_usage.json.
+  useEffect(() => {
+    let alive = true
+    const loadUsage = async () => {
+      try {
+        const res = await api.launcherUsage()
+        if (alive) {
+          setUsageState({
+            frecency: res.frecency ?? {},
+            command_history: res.command_history ?? {},
+          })
+        }
+      } catch {
+        // non-fatal: ranking cleanly degrades to static order
+      }
+    }
+    void loadUsage()
+    window.addEventListener('focus', loadUsage)
+    return () => {
+      alive = false
+      window.removeEventListener('focus', loadUsage)
+    }
+  }, [])
 
   // Command catalog: declared `faces.cli` commands of every installed/enabled tool. Read-only;
   // refreshed on focus like the capsule list, so installing a plugin makes its command searchable
@@ -435,30 +605,43 @@ export default function Launcher({
       ''
     : ''
   const resultPanelUrl = resultCommandEntry?.panel || parsedCommand?.command.panel || ''
-  /** Non-null when `render: "list"` produced a valid list payload (null/undefined = plain <pre>). */
+  /** Non-null when `render: "list" | "list-detail" | "grid"` produced a valid payload. */
   const listResultItems = useMemo(() => {
-    if (!result || !result.ok || showRawJSON || resultRenderMode !== 'list') return null
+    if (!result || !result.ok || showRawJSON || !isDeclarativeRenderMode(resultRenderMode)) return null
     return extractCommandListItems(result.data)
   }, [result, showRawJSON, resultRenderMode])
   const showListResult = listResultItems !== null
 
-  /** Favorites first (user order), then recent (most recent first), then the rest in /api/tools order */
+  /** Favorites first (user order), then frecency-ranked tools, then recentTools, then /api/tools order */
   const orderedBuiltinTools = useMemo(() => {
     const byId = new Map(builtinTools.map((tool) => [tool.id, tool]))
     const seen = new Set<string>()
     const out: BuiltinToolItem[] = []
-    for (const id of [...(favoriteTools ?? []), ...(recentTools ?? [])]) {
+    for (const id of favoriteTools ?? []) {
       const tool = byId.get(id)
       if (tool && !seen.has(id)) {
         seen.add(id)
         out.push(tool)
       }
     }
-    for (const tool of builtinTools) {
-      if (!seen.has(tool.id)) out.push(tool)
-    }
+    const recentIdx = new Map<string, number>()
+    ;(recentTools ?? []).forEach((id, i) => recentIdx.set(id, i))
+    const rest = builtinTools
+      .filter((tool) => !seen.has(tool.id))
+      .map((tool, origIdx) => ({
+        tool,
+        origIdx,
+        frec: frecencyScore(usageState.frecency[`tool:${tool.id}`]),
+        recentPos: recentIdx.has(tool.id) ? (recentIdx.get(tool.id) as number) : Number.MAX_SAFE_INTEGER,
+      }))
+      .sort((a, b) => {
+        if (b.frec !== a.frec) return b.frec - a.frec
+        if (a.recentPos !== b.recentPos) return a.recentPos - b.recentPos
+        return a.origIdx - b.origIdx
+      })
+    for (const r of rest) out.push(r.tool)
     return out
-  }, [builtinTools, favoriteTools, recentTools])
+  }, [builtinTools, favoriteTools, recentTools, usageState.frecency])
 
   const favoriteSet = useMemo(() => new Set(favoriteTools ?? []), [favoriteTools])
 
@@ -515,6 +698,52 @@ export default function Launcher({
       return { matchedItems: items }
     }
 
+    // -1. Zero-latency inline instant answer (math, timestamp, color, radix, unit conversion).
+    if (q && !inCommandMode) {
+      const instant = evaluateInstantAnswer(q)
+      if (instant) {
+        const icon: IconName =
+          instant.kind === 'color'
+            ? 'palette'
+            : instant.kind === 'timestamp'
+              ? 'info'
+              : instant.kind === 'radix'
+                ? 'braces'
+                : 'terminal'
+        items.push({
+          type: 'instant_answer',
+          id: `instant_${instant.kind}`,
+          title: instant.title,
+          subtitle: instant.subtitle,
+          icon,
+          answer: instant,
+        })
+      }
+    }
+
+    // -0.5. Smart clipboard context suggestions on empty query (recent 2-minute window only).
+    if (!q && !inCommandMode && !stageTool && recentClip) {
+      const suggestions = buildContextSuggestions(recentClip, orderedBuiltinTools, {
+        openCopiedUrl: t('launcher.contextOpenUrl'),
+        formatCopiedJson: t('launcher.contextFormatJson'),
+        convertCopiedColor: (value) => t('launcher.contextConvertColor', { value }),
+        sendToTool: (name) => t('launcher.contextSendToTool', { name }),
+        fromClipboard: t('launcher.contextFromClipboard'),
+      })
+      for (const suggestion of suggestions) {
+        items.push({
+          type: 'context_suggestion',
+          id: suggestion.id,
+          title: suggestion.title,
+          subtitle: suggestion.subtitle,
+          icon: suggestion.icon,
+          app_icon: suggestion.app_icon,
+          swatch: suggestion.swatch,
+          suggestion,
+        })
+      }
+    }
+
     // 0. Settings shortcut: settings / preferences / sz all hit it.
     if (q && SETTINGS_QUERIES.some((keyword) => keyword.includes(q.toLowerCase()))) {
       items.push({
@@ -556,17 +785,18 @@ export default function Launcher({
       (tool.command ? commands.find((entry) => entry.command === tool.command) : undefined)
 
     const matchingTools = orderedBuiltinTools
-      .map((tool) => {
+      .map((tool, idx) => {
         const linked = commandForTool(tool)
-        const score = matchScore(
+        const base = matchScore(
           tool.name,
           q,
           `${tool.keywords} ${linked?.command ?? ''} ${tool.command ?? ''}`,
         )
-        return { tool, score }
+        const score = q ? blendMatchWithFrecency(base, usageState.frecency[`tool:${tool.id}`]) : base
+        return { tool, score, idx }
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
       .map((x) => x.tool)
 
     // Command candidates: merged into their matching tool row below (one row per plugin).
@@ -608,13 +838,16 @@ export default function Launcher({
 
     // 3. Library HTML capsules (capsules_dir is auto-scanned: dropped in = appears, deleted = gone)
     const scoredCapsules = vaultCapsules
-      .map((capsule) => {
+      .map((capsule, idx) => {
         const title = vaultCapsuleTitle(capsule)
         const keywords = `${capsule.name} ${capsule.relpath} ${capsule.url_path} ${capsule.title ?? ''} ${capsule.description ?? ''} html htm 胶囊 capsule`
-        return { capsule, score: matchScore(title, q, keywords) }
+        const base = matchScore(title, q, keywords)
+        const entry = usageState.frecency[`capsule:${capsule.relpath}`]
+        const score = q ? blendMatchWithFrecency(base, entry) : base > 0 ? base + frecencyScore(entry) : 0
+        return { capsule, score, idx }
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
     for (const { capsule } of scoredCapsules) {
       const title = vaultCapsuleTitle(capsule)
       items.push({
@@ -630,12 +863,14 @@ export default function Launcher({
 
     // 4. Mac applications
     const scoredApps = apps
-      .map((app) => ({
-        app,
-        score: matchScore(app.display_name, q, `${app.name} ${app.bundle_id ?? ''}`),
-      }))
+      .map((app, idx) => {
+        const base = matchScore(app.display_name, q, `${app.name} ${app.bundle_id ?? ''}`)
+        const entry = usageState.frecency[`app:${app.id}`]
+        const score = q ? blendMatchWithFrecency(base, entry) : base > 0 ? base + frecencyScore(entry) : 0
+        return { app, score, idx }
+      })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
     for (const { app } of scoredApps) {
       items.push({
         type: 'mac_app',
@@ -648,7 +883,7 @@ export default function Launcher({
     }
 
     return { matchedItems: items }
-  }, [query, orderedBuiltinTools, vaultCapsules, apps, onSelectTool, onOpenSettings, t, commands, parsedCommand, inCommandMode])
+  }, [query, orderedBuiltinTools, vaultCapsules, apps, onSelectTool, onOpenSettings, t, commands, parsedCommand, inCommandMode, stageTool, recentClip, usageState.frecency])
 
   useEffect(() => {
     setSelectedIndex(0)
@@ -677,6 +912,12 @@ export default function Launcher({
   )
 
   const hasCompletionRows = matchedItems.some((i) => i.type === 'command_sub' || i.type === 'command_choice')
+  const activeCommandHistory = useMemo(() => {
+    if (!inCommandMode || !parsedCommand) return []
+    return usageState.command_history[parsedCommand.command.command] ?? []
+  }, [inCommandMode, parsedCommand, usageState.command_history])
+  const canBrowseCommandHistory =
+    inCommandMode && !stageTool && !hasCompletionRows && activeCommandHistory.length > 0 && matchedItems.length <= 1
   const stageArg = stageTool ? (cmdParts ? cmdParts.arg : query) : ''
   const stagePayload = useMemo(() => {
     if (!stageTool) return undefined
@@ -708,6 +949,7 @@ export default function Launcher({
 
   /** The field only holds the unsettled text; every keystroke is mapped back onto the full line. */
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setHistoryCursor(-1)
     const value = e.target.value
     if (!cmdParts) {
       setQuery(value)
@@ -723,6 +965,38 @@ export default function Launcher({
     }
     const prefix = cmdParts.chips.join(' ')
     setQuery(value ? `${prefix} ${value}` : `${prefix} `)
+  }
+
+  /** Step through previous successful invocations of the active command (Alt+↑↓ or ↑↓ when single row). */
+  const stepCommandHistory = (dir: -1 | 1): boolean => {
+    if (!activeCommandHistory.length) return false
+    if (dir === -1) {
+      // ArrowUp: go older (0 -> 1 -> ...)
+      if (historyCursor === -1) {
+        historyDraftRef.current = query
+        setHistoryCursor(0)
+        setQuery(activeCommandHistory[0].line)
+        return true
+      }
+      const next = Math.min(activeCommandHistory.length - 1, historyCursor + 1)
+      if (next !== historyCursor) {
+        setHistoryCursor(next)
+        setQuery(activeCommandHistory[next].line)
+      }
+      return true
+    } else {
+      // ArrowDown: go newer (... -> 0 -> draft)
+      if (historyCursor === -1) return false
+      const next = historyCursor - 1
+      if (next < 0) {
+        setHistoryCursor(-1)
+        setQuery(historyDraftRef.current)
+      } else {
+        setHistoryCursor(next)
+        setQuery(activeCommandHistory[next].line)
+      }
+      return true
+    }
   }
 
   /** Pasting a whole command line (even a bare command name) replaces the line instead of appending. */
@@ -755,6 +1029,50 @@ export default function Launcher({
       return
     }
     if (imeBlocked) setImeBlocked(false)
+    if (actionSheetOpen) {
+      if (e.key === 'Escape' || e.key === 'ArrowLeft' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault()
+        setActionSheetOpen(false)
+        requestAnimationFrame(() => inputRef.current?.focus())
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const count = selectedItemActionsRef.current.length
+        if (count > 0) {
+          const delta = e.key === 'ArrowDown' ? 1 : -1
+          setActionSheetIndex((prev) => (prev + delta + count) % count)
+        }
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        const act = selectedItemActionsRef.current[actionSheetIndex]
+        setActionSheetOpen(false)
+        if (act) void act.run()
+        requestAnimationFrame(() => inputRef.current?.focus())
+        return
+      }
+      return
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (!stageTool && !showListResult && selectedItemActionsRef.current.length > 0) {
+        e.preventDefault()
+        setActionSheetIndex(0)
+        setActionSheetOpen(true)
+        return
+      }
+    }
+    if (e.key === 'ArrowRight' && !stageTool && !inCommandMode && !showListResult) {
+      const el = inputRef.current
+      const atEnd = !el || (el.selectionStart === el.value.length && el.selectionEnd === el.value.length)
+      if (atEnd && selectedItemActionsRef.current.length > 0) {
+        e.preventDefault()
+        setActionSheetIndex(0)
+        setActionSheetOpen(true)
+        return
+      }
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (stageTool && !hasCompletionRows) {
         e.preventDefault()
@@ -763,6 +1081,12 @@ export default function Launcher({
           dir: e.key === 'ArrowDown' ? 1 : -1,
         }))
         return
+      }
+      if ((e.altKey && inCommandMode && activeCommandHistory.length > 0) || canBrowseCommandHistory) {
+        if (stepCommandHistory(e.key === 'ArrowUp' ? -1 : 1)) {
+          e.preventDefault()
+          return
+        }
       }
     }
     if (e.key === 'ArrowDown') {
@@ -852,6 +1176,11 @@ export default function Launcher({
       // Ordinary search: Space is always a normal character (multi-word AND search, see searchUtils).
       // Typing it right after an exact command name already flips `inCommandMode` on the next render;
       // fuzzy-matched tool rows use Tab instead so spaces never interrupt English queries.
+    } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+      if (stageTool && (stageTool.quick_panel || stageTool.panel)) {
+        e.preventDefault()
+        popoutPanel(stageTool.panel || stageTool.quick_panel || '', stageTool.name)
+      }
     } else if (onTogglePin && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
       e.preventDefault()
       onTogglePin()
@@ -860,6 +1189,11 @@ export default function Launcher({
 
   /** Single source of truth for hierarchical Esc (native HideOnEscape is disabled). */
   const handleEscape = useCallback(() => {
+    if (actionSheetOpen) {
+      setActionSheetOpen(false)
+      requestAnimationFrame(() => inputRef.current?.focus())
+      return
+    }
     if (stageTool) {
       const argText = cmdParts ? cmdParts.arg : query
       if (argText) {
@@ -879,7 +1213,7 @@ export default function Launcher({
       return
     }
     onClose?.()
-  }, [stageTool, cmdParts, query, result, closeStage, onClose])
+  }, [actionSheetOpen, stageTool, cmdParts, query, result, closeStage, onClose])
 
   // Esc pressed on non-input launcher elements (buttons, chips, stage chrome): step down via handleEscape.
   useEffect(() => {
@@ -910,6 +1244,26 @@ export default function Launcher({
         argv: parsed.argv,
       })
       setResult(res.result)
+      if (res.result.ok) {
+        const line = query.trim()
+        const cmd = parsed.command.command
+        const nowSec = Math.floor(Date.now() / 1000)
+        if (line) {
+          setUsageState((prev) => {
+            const prevList = prev.command_history[cmd] ?? []
+            const nextList = [
+              { command: cmd, line, used_at: nowSec },
+              ...prevList.filter((it) => it.line !== line),
+            ].slice(0, 20)
+            return {
+              ...prev,
+              command_history: { ...prev.command_history, [cmd]: nextList },
+            }
+          })
+        }
+        if (parsed.command.tool) recordUsage(`tool:${parsed.command.tool}`)
+      }
+      setHistoryCursor(-1)
       requestAnimationFrame(() => inputRef.current?.focus())
     } catch (e) {
       const err = e as { message?: string; hint?: string }
@@ -938,7 +1292,7 @@ export default function Launcher({
   // and skips, so the command never runs twice.
   useEffect(() => {
     const onEnter = (e: KeyboardEvent) => {
-      if (suspendedRef.current || stageToolRef.current || e.key !== 'Enter' || e.defaultPrevented) return
+      if (suspendedRef.current || stageToolRef.current || actionSheetOpen || e.key !== 'Enter' || e.defaultPrevented) return
       // A synthetic event can target window/document (no `closest`): only element targets count.
       const el = e.target instanceof Element ? e.target : null
       if (!el?.closest('[data-launcher]')) return
@@ -951,7 +1305,7 @@ export default function Launcher({
     }
     window.addEventListener('keydown', onEnter, true)
     return () => window.removeEventListener('keydown', onEnter, true)
-  }, [parsedCommand, runCommand, showListResult, matchedItems, selectedIndex])
+  }, [parsedCommand, runCommand, showListResult, matchedItems, selectedIndex, actionSheetOpen])
 
   const openPanelInBrowser = useCallback(
     (rawPanel: string) => {
@@ -966,6 +1320,26 @@ export default function Launcher({
         .catch(() => {})
     },
     [onClose],
+  )
+
+  const popoutPanel = useCallback(
+    (rawUrl: string, title?: string) => {
+      if (!rawUrl) return
+      const resolved = apiUrl(rawUrl)
+      void api
+        .popoutWindow(resolved, title)
+        .then((res) => {
+          if (res.mode === 'browser' && res.url) {
+            window.open(res.url, '_blank', 'noopener,noreferrer')
+          } else if (isNativeLauncherView()) {
+            onClose?.()
+          }
+        })
+        .catch(() => {
+          openPanelInBrowser(rawUrl)
+        })
+    },
+    [onClose, openPanelInBrowser],
   )
 
   const openInWorkbenchFrame = useCallback(
@@ -1050,12 +1424,23 @@ export default function Launcher({
       }
 
       if (!listResultItems) return
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || (resultRenderMode === 'grid' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) {
         e.preventDefault()
-        const delta = e.key === 'ArrowDown' ? 1 : -1
+        const step =
+          resultRenderMode === 'grid'
+            ? e.key === 'ArrowDown'
+              ? 4
+              : e.key === 'ArrowUp'
+                ? -4
+                : e.key === 'ArrowRight'
+                  ? 1
+                  : -1
+            : e.key === 'ArrowDown'
+              ? 1
+              : -1
         setListIndex((prev) =>
           listResultItems.length
-            ? (prev + delta + listResultItems.length) % listResultItems.length
+            ? (prev + step + listResultItems.length) % listResultItems.length
             : 0,
         )
       } else if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
@@ -1088,7 +1473,62 @@ export default function Launcher({
     else onSelectTool(tool.id)
   }, [commands, openPanelInBrowser, onSelectTool])
 
+  /** Route a text/URL/JSON payload to a plugin declaring `launcher.accepts`. */
+  const sendPayloadToTool = useCallback(
+    async (tool: BuiltinToolItem, payload: string) => {
+      recordUsage(`tool:${tool.id}`)
+      const singleLine = payload.replace(/\s+/g, ' ').trim()
+      const linked = commands.find((c) => c.tool === tool.id || (tool.command && c.command === tool.command))
+      if (tool.quick_panel) {
+        setResult(null)
+        setOpenError('')
+        if (linked) {
+          stageKindRef.current = 'command'
+          setStageTool(tool)
+          setQuery(singleLine ? `${linked.command} ${singleLine}` : `${linked.command} `)
+        } else {
+          stageKindRef.current = 'free'
+          setStageTool(tool)
+          setQuery(singleLine)
+        }
+        requestAnimationFrame(() => inputRef.current?.focus())
+        return
+      }
+      if (linked && singleLine) {
+        setQuery(`${linked.command} ${singleLine}`)
+        requestAnimationFrame(() => inputRef.current?.focus())
+        return
+      }
+      if (payload) {
+        await copyTextWithFeedback(payload)
+      }
+      openToolFullPage(tool)
+    },
+    [commands, copyTextWithFeedback, openToolFullPage, recordUsage],
+  )
+
   const executeItem = async (item: SearchItem) => {
+    if (item.type === 'instant_answer') {
+      await copyTextWithFeedback(item.answer.copyValue)
+      return
+    }
+    if (item.type === 'context_suggestion') {
+      const act = item.suggestion.action
+      if (act.kind === 'open_url') {
+        void api
+          .openExternalUrl(act.url)
+          .then(() => {
+            if (isNativeLauncherView()) onClose?.()
+          })
+          .catch(() => {})
+      } else if (act.kind === 'copy_text') {
+        await copyTextWithFeedback(act.text)
+      } else if (act.kind === 'send_to_tool') {
+        const target = builtinTools.find((tl) => tl.id === act.toolId)
+        if (target) await sendPayloadToTool(target, act.payload)
+      }
+      return
+    }
     if (item.type === 'command') {
       // A command row is a door: fill in its arguments, or run it when the line is already complete
       if (item.parsed.ready) void runCommand(item.parsed)
@@ -1100,15 +1540,18 @@ export default function Launcher({
     } else if (item.type === 'quick_action') {
       item.action()
     } else if (item.type === 'builtin_tool') {
+      recordUsage(`tool:${item.tool.id}`)
       if (item.tool.quick_panel) {
         openStageForTool(item.tool)
       } else {
         openToolFullPage(item.tool)
       }
     } else if (item.type === 'mac_app') {
+      recordUsage(`app:${item.app.id}`)
       await desktopBridge.launchApp(item.app.path)
       if (isNativeLauncherView()) onClose?.()
     } else if (item.type === 'vault_capsule') {
+      recordUsage(`capsule:${item.capsule.relpath}`)
       // On native launcher hand off to the system browser via backend `open`, then dismiss the panel.
       try {
         await desktopBridge.openCapsule(item.capsule.url)
@@ -1119,6 +1562,295 @@ export default function Launcher({
       }
     }
   }
+
+  type SheetAction = {
+    id: string
+    label: string
+    hint?: string
+    icon: IconName
+    run: () => void | Promise<void>
+  }
+
+  const selectedItem = matchedItems[selectedIndex]
+  const selectedItemActions = useMemo<SheetAction[]>(() => {
+    if (!selectedItem || stageTool) return []
+    const actions: SheetAction[] = []
+
+    const appendPluginTransfers = (payload: string, kindHint?: string) => {
+      if (!payload) return
+      const detected = detectClipboardKinds({
+        id: 0,
+        kind: kindHint || 'text',
+        content: payload,
+        updated_at: Math.floor(Date.now() / 1000),
+      })
+      const specific = detected.filter((k) => k !== 'text')
+      const matchKinds = specific.length ? specific : detected
+      for (const tool of orderedBuiltinTools) {
+        const accepts = (tool.accepts ?? []).map((a) => a.toLowerCase())
+        if (!accepts.length) continue
+        if (!matchKinds.some((k) => accepts.includes(k))) continue
+        actions.push({
+          id: `send_${tool.id}`,
+          label: t('launcher.actionSendToPlugin', { name: tool.name }),
+          icon: 'arrowUpRight',
+          run: () => sendPayloadToTool(tool, payload),
+        })
+      }
+    }
+
+    if (selectedItem.type === 'instant_answer') {
+      const ans = selectedItem.answer
+      actions.push({
+        id: 'copy_primary',
+        label: t('launcher.copy'),
+        hint: ans.copyValue,
+        icon: 'copy',
+        run: () => copyTextWithFeedback(ans.copyValue),
+      })
+      actions.push({
+        id: 'copy_paste',
+        label: t('launcher.actionCopyAndPaste'),
+        icon: 'clipboard',
+        run: async () => {
+          const res = await requestQuickPaste(ans.copyValue, true).catch(() => null)
+          if (res?.code === 'copied_need_ax') flashCopiedToast(t('quickPanel.copiedNeedAx'))
+          else if (!res?.pasted) flashCopiedToast()
+        },
+      })
+      for (const alt of ans.alts) {
+        if (alt.value === ans.copyValue) continue
+        actions.push({
+          id: `alt_${alt.label}`,
+          label: t('launcher.actionCopyValue', { label: alt.label }),
+          hint: alt.value,
+          icon: 'copy',
+          run: () => copyTextWithFeedback(alt.value),
+        })
+      }
+      appendPluginTransfers(ans.copyValue, ans.kind === 'color' ? 'color' : 'text')
+    } else if (selectedItem.type === 'context_suggestion') {
+      const s = selectedItem.suggestion
+      actions.push({
+        id: 'ctx_run',
+        label: s.title,
+        icon: 'arrowUpRight',
+        run: () => executeItem(selectedItem),
+      })
+      if (s.rawContent) {
+        actions.push({
+          id: 'ctx_copy_raw',
+          label: t('launcher.actionCopyRawClipboard'),
+          icon: 'copy',
+          run: () => copyTextWithFeedback(s.rawContent),
+        })
+      }
+      if (builtinTools.some((tl) => tl.id === 'clipboard')) {
+        actions.push({
+          id: 'ctx_open_cb',
+          label: t('launcher.actionOpenClipboardHistory'),
+          icon: 'clipboard',
+          run: () => onSelectTool('clipboard'),
+        })
+      }
+      appendPluginTransfers(s.rawContent, s.detectedKind)
+    } else if (selectedItem.type === 'builtin_tool') {
+      const tl = selectedItem.tool
+      actions.push({
+        id: 'tool_open',
+        label: tl.quick_panel ? t('launcher.open') : t('launcher.actionOpenStandalone'),
+        icon: 'arrowUpRight',
+        run: () => executeItem(selectedItem),
+      })
+      if (tl.panel && tl.quick_panel) {
+        actions.push({
+          id: 'tool_full',
+          label: t('launcher.actionOpenStandalone'),
+          icon: 'external',
+          run: () => {
+            recordUsage(`tool:${tl.id}`)
+            openToolFullPage(tl)
+          },
+        })
+      }
+      actions.push({
+        id: 'tool_workbench',
+        label: t('launcher.actionOpenWorkbench'),
+        hint: '⌘O',
+        icon: 'home',
+        run: () => {
+          recordUsage(`tool:${tl.id}`)
+          openInWorkbenchFrame(tl.id)
+        },
+      })
+      if (selectedItem.commandEntry) {
+        const cmdName = selectedItem.commandEntry.command
+        actions.push({
+          id: 'tool_cmd',
+          label: t('launcher.actionEnterCommandMode'),
+          icon: 'terminal',
+          run: () => setQuery(`${cmdName} `),
+        })
+      }
+      if (onToggleFavorite) {
+        const isFav = favoriteSet.has(tl.id)
+        actions.push({
+          id: 'tool_fav',
+          label: isFav ? t('launcher.actionToggleFavoriteRemove') : t('launcher.actionToggleFavoriteAdd'),
+          icon: 'star',
+          run: () => onToggleFavorite(tl.id),
+        })
+      }
+      if (tl.panel || tl.quick_panel) {
+        actions.push({
+          id: 'tool_popout',
+          label: t('launcher.actionPopoutWindow'),
+          hint: '⌘⇧P',
+          icon: 'pin',
+          run: () => {
+            recordUsage(`tool:${tl.id}`)
+            popoutPanel(tl.panel || tl.quick_panel || '', tl.name)
+          },
+        })
+      }
+      if (tl.panel) {
+        actions.push({
+          id: 'tool_copy_url',
+          label: t('launcher.actionCopyUrl'),
+          icon: 'link',
+          run: () => copyTextWithFeedback(tl.panel || ''),
+        })
+      }
+    } else if (selectedItem.type === 'vault_capsule') {
+      const cap = selectedItem.capsule
+      actions.push({
+        id: 'cap_open',
+        label: t('launcher.open'),
+        icon: 'external',
+        run: () => executeItem(selectedItem),
+      })
+      actions.push({
+        id: 'cap_popout',
+        label: t('launcher.actionPopoutWindow'),
+        icon: 'pin',
+        run: () => {
+          recordUsage(`capsule:${cap.relpath}`)
+          popoutPanel(cap.url_path || cap.url, vaultCapsuleTitle(cap))
+        },
+      })
+      actions.push({
+        id: 'cap_copy_url',
+        label: t('launcher.actionCopyUrl'),
+        icon: 'link',
+        run: () => copyTextWithFeedback(cap.url),
+      })
+      appendPluginTransfers(cap.url, 'url')
+    } else if (selectedItem.type === 'mac_app') {
+      const app = selectedItem.app
+      actions.push({
+        id: 'app_launch',
+        label: t('launcher.launch'),
+        icon: 'arrowUpRight',
+        run: () => executeItem(selectedItem),
+      })
+      actions.push({
+        id: 'app_copy_path',
+        label: t('launcher.actionCopyPath'),
+        icon: 'copy',
+        run: () => copyTextWithFeedback(app.path),
+      })
+    } else if (selectedItem.type === 'command') {
+      const cmd = selectedItem.command
+      actions.push({
+        id: 'cmd_run',
+        label: selectedItem.parsed.ready ? t('launcher.run') : t('launcher.commandEnterArguments'),
+        icon: 'terminal',
+        run: () => executeItem(selectedItem),
+      })
+      if (cmd.tool) {
+        actions.push({
+          id: 'cmd_workbench',
+          label: t('launcher.actionOpenWorkbench'),
+          hint: '⌘O',
+          icon: 'home',
+          run: () => openInWorkbenchFrame(cmd.tool),
+        })
+      }
+    }
+    return actions
+  }, [
+    selectedItem,
+    stageTool,
+    orderedBuiltinTools,
+    builtinTools,
+    favoriteSet,
+    onToggleFavorite,
+    onSelectTool,
+    openToolFullPage,
+    openInWorkbenchFrame,
+    popoutPanel,
+    copyTextWithFeedback,
+    flashCopiedToast,
+    recordUsage,
+    sendPayloadToTool,
+    t,
+  ])
+
+  const selectedItemActionsRef = useRef<SheetAction[]>([])
+  selectedItemActionsRef.current = selectedItemActions
+
+  // Direct global shortcut handoff (`launcher.shortcuts` -> `ihub:open-tool` event or `?stage=<id>`).
+  const activateDirectTool = useCallback(
+    (toolId: string) => {
+      const id = toolId.trim()
+      if (!id) return
+      if (id === 'clipboard') {
+        onSelectTool('clipboard')
+        return
+      }
+      if (id === 'dashboard' || id === 'settings' || id === 'capsules') {
+        if (id === 'settings') onOpenSettings()
+        else onSelectTool(id)
+        return
+      }
+      const matched = builtinTools.find((tl) => tl.id === id)
+      if (matched) {
+        recordUsage(`tool:${matched.id}`)
+        if (matched.quick_panel) {
+          openStageForTool(matched)
+          return
+        }
+        const linked = commands.find((c) => c.tool === matched.id || (matched.command && c.command === matched.command))
+        if (linked) {
+          setQuery(`${linked.command} `)
+          requestAnimationFrame(() => inputRef.current?.focus())
+          return
+        }
+        openToolFullPage(matched)
+      }
+    },
+    [builtinTools, commands, onOpenSettings, onSelectTool, openStageForTool, openToolFullPage, recordUsage],
+  )
+
+  const initialStageConsumedRef = useRef(false)
+  useEffect(() => {
+    if (initialStageConsumedRef.current || builtinTools.length === 0) return
+    const params = new URLSearchParams(window.location.search)
+    const target = params.get('stage')
+    if (target) {
+      initialStageConsumedRef.current = true
+      activateDirectTool(target)
+    }
+  }, [builtinTools, activateDirectTool])
+
+  useEffect(() => {
+    const onDirect = (e: Event) => {
+      const detail = (e as CustomEvent<{ tool?: string }>).detail
+      if (detail?.tool) activateDirectTool(detail.tool)
+    }
+    window.addEventListener('ihub:open-tool', onDirect)
+    return () => window.removeEventListener('ihub:open-tool', onDirect)
+  }, [activateDirectTool])
 
   const commandHumanText = !result
     ? ''
@@ -1216,16 +1948,28 @@ export default function Launcher({
           />
         </div>
         {stageTool && (
-          <button
-            type="button"
-            onClick={() => openPanelInBrowser(stageTool.panel || stageTool.quick_panel || '')}
-            title={t('launcher.commandOpenPanel')}
-            aria-label={t('launcher.commandOpenPanel')}
-            className="ui-btn ui-btn--ghost ui-btn--sm"
-          >
-            <Icon name="arrowUpRight" size={12} />
-            <span>{t('launcher.quickFullPanel')}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => popoutPanel(stageTool.panel || stageTool.quick_panel || '', stageTool.name)}
+              title={t('launcher.popoutTooltip')}
+              aria-label={t('launcher.popoutTooltip')}
+              className="ui-btn ui-btn--ghost ui-btn--sm"
+            >
+              <Icon name="pin" size={12} />
+              <span>{t('launcher.popoutShort')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPanelInBrowser(stageTool.panel || stageTool.quick_panel || '')}
+              title={t('launcher.commandOpenPanel')}
+              aria-label={t('launcher.commandOpenPanel')}
+              className="ui-btn ui-btn--ghost ui-btn--sm"
+            >
+              <Icon name="arrowUpRight" size={12} />
+              <span>{t('launcher.quickFullPanel')}</span>
+            </button>
+          </>
         )}
         {query && !stageTool && (
           <button
@@ -1312,7 +2056,7 @@ export default function Launcher({
         <div
           className={`ui-launcher__result${showListResult ? ' ui-launcher__result--list' : ''}`}
           data-command-result
-          data-result-view={showListResult ? 'list' : 'text'}
+          data-result-view={showListResult ? resultRenderMode : 'text'}
           role="status"
         >
           <div className="ui-launcher__result-head">
@@ -1393,6 +2137,132 @@ export default function Launcher({
           {listResultItems ? (
             listResultItems.length === 0 ? (
               <div className="ui-launcher__output">{t('launcher.commandListEmpty')}</div>
+            ) : resultRenderMode === 'grid' ? (
+              <div ref={resultListRef} className="ui-launcher__grid-result" data-result-grid>
+                {listResultItems.map((item, index) => {
+                  const selected = index === listIndex
+                  return (
+                    <button
+                      key={`${item.title}-${index}`}
+                      type="button"
+                      data-selected={selected}
+                      data-command-list-item
+                      className={`ui-launcher__grid-card ${selected ? 'is-selected' : ''}`}
+                      onMouseEnter={() => setListIndex(index)}
+                      onClick={() => void activateListItem(item, index)}
+                    >
+                      <div className="ui-launcher__grid-media">
+                        {item.swatch ? (
+                          <span className="ui-launcher__grid-swatch" style={{ background: item.swatch }} />
+                        ) : item.image ? (
+                          <img src={item.image} alt="" loading="lazy" className="ui-launcher__grid-img" />
+                        ) : (
+                          <span className="ui-launcher__grid-glyph">{item.title.slice(0, 2).toUpperCase()}</span>
+                        )}
+                      </div>
+                      <div className="ui-launcher__result-item-title truncate w-full text-left">{item.title}</div>
+                      {item.subtitle && (
+                        <div className="ui-meta truncate w-full text-left">{item.subtitle}</div>
+                      )}
+                      {copiedListIndex === index && (
+                        <span className="ui-launcher__result-item-badge mt-1">{t('launcher.commandCopied')}</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : resultRenderMode === 'list-detail' ? (
+              <div className="ui-launcher__split" data-result-split>
+                <div ref={resultListRef} className="ui-launcher__split-list">
+                  {listResultItems.map((item, index) => {
+                    const selected = index === listIndex
+                    return (
+                      <div
+                        key={`${item.title}-${index}`}
+                        data-selected={selected}
+                        data-command-list-item
+                        className={`ui-launcher__row ${selected ? 'is-selected' : ''}`}
+                        onMouseEnter={() => setListIndex(index)}
+                        onClick={() => void activateListItem(item, index)}
+                      >
+                        {item.swatch && (
+                          <span className="ui-launcher__swatch" style={{ background: item.swatch }} />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="ui-launcher__result-item-title truncate">{item.title}</span>
+                            {item.badge && (
+                              <span className="ui-launcher__result-item-badge">{item.badge}</span>
+                            )}
+                          </div>
+                          {item.subtitle && <div className="ui-meta truncate mt-0.5">{item.subtitle}</div>}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                {(() => {
+                  const active = listResultItems[listIndex] ?? listResultItems[0]
+                  if (!active) return null
+                  const mdBlocks = active.detail ? parseMarkdownBlocks(active.detail) : []
+                  return (
+                    <div className="ui-launcher__split-detail" data-result-detail>
+                      <div className="flex items-center gap-2 mb-2">
+                        {active.swatch && (
+                          <span className="ui-launcher__swatch" style={{ background: active.swatch }} />
+                        )}
+                        <h4 className="text-sm font-semibold text-[var(--ink-text)] truncate">{active.title}</h4>
+                        {active.badge && (
+                          <span className="ui-launcher__result-item-badge ml-auto">{active.badge}</span>
+                        )}
+                      </div>
+                      {active.image && (
+                        <img src={active.image} alt="" className="ui-launcher__detail-img mb-2" />
+                      )}
+                      {active.subtitle && !active.detail && (
+                        <p className="text-xs text-[var(--ink-text-2)] mb-2">{active.subtitle}</p>
+                      )}
+                      {active.fields && active.fields.length > 0 && (
+                        <dl className="ui-launcher__detail-fields">
+                          {active.fields.map((f, fi) => (
+                            <div key={`${f.label}-${fi}`} className="ui-launcher__detail-field">
+                              <dt>{f.label}</dt>
+                              <dd>{f.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      )}
+                      {mdBlocks.length > 0 && (
+                        <div className="ui-launcher__detail-md">
+                          {mdBlocks.map((b, bi) => {
+                            if (b.kind === 'heading') {
+                              return <div key={bi} className="ui-launcher__md-h">{b.text}</div>
+                            }
+                            if (b.kind === 'list') {
+                              return (
+                                <ul key={bi} className="ui-launcher__md-ul">
+                                  {b.items.map((li, lii) => (
+                                    <li key={lii}>{li}</li>
+                                  ))}
+                                </ul>
+                              )
+                            }
+                            if (b.kind === 'code') {
+                              return <pre key={bi} className="ui-launcher__md-code">{b.code}</pre>
+                            }
+                            return <p key={bi} className="ui-launcher__md-p">{b.text}</p>
+                          })}
+                        </div>
+                      )}
+                      {copiedListIndex === listIndex && (
+                        <div className="ui-meta mt-2 text-[var(--ink-text)]">
+                          <Icon name="check" size={12} /> {t('launcher.commandCopied')}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+              </div>
             ) : (
               <div ref={resultListRef} className="ui-launcher__list-result">
                 {listResultItems.map((item, index) => {
@@ -1470,6 +2340,12 @@ export default function Launcher({
                 data-item-type={item.type}
                 data-tool-id={item.type === 'builtin_tool' ? item.tool.id : undefined}
                 onClick={() => executeItem(item)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setSelectedIndex(index)
+                  setActionSheetIndex(0)
+                  setActionSheetOpen(true)
+                }}
                 onMouseEnter={() => setSelectedIndex(index)}
                 className={`ui-launcher__row ${isSelected ? 'is-selected' : ''}`}
               >
@@ -1477,12 +2353,21 @@ export default function Launcher({
                   className={`ui-launcher__icon${
                     (item.type === 'mac_app' && item.icon) ||
                     (item.type === 'builtin_tool' && isImageIcon(item.app_icon)) ||
+                    (item.type === 'context_suggestion' && isImageIcon(item.app_icon)) ||
                     (item.type === 'vault_capsule' && isImageIcon(item.iconSrc || item.icon))
                       ? ' ui-launcher__icon--bare'
                       : ''
                   }`}
                 >
-                  {item.type === 'mac_app' && item.icon ? (
+                  {item.type === 'instant_answer' && item.answer.swatch ? (
+                    <span className="ui-launcher__swatch" style={{ background: item.answer.swatch }} />
+                  ) : item.type === 'instant_answer' ? (
+                    <Icon name={item.icon} size={16} />
+                  ) : item.type === 'context_suggestion' && item.swatch ? (
+                    <span className="ui-launcher__swatch" style={{ background: item.swatch }} />
+                  ) : item.type === 'context_suggestion' ? (
+                    <ToolIcon icon={item.app_icon || item.icon} fallback="clipboard" size={16} />
+                  ) : item.type === 'mac_app' && item.icon ? (
                     <img src={item.icon} alt="" loading="lazy" className="w-7 h-7 object-contain" />
                   ) : item.type === 'mac_app' ? (
                     <span className="text-sm font-semibold text-neutral-400">
@@ -1506,6 +2391,12 @@ export default function Launcher({
                     <span className="text-sm font-medium truncate text-[var(--ink-text)]">
                       {item.title}
                     </span>
+                    {item.type === 'instant_answer' && (
+                      <span className="ui-badge ui-badge--identity">{t('launcher.badgeInstant')}</span>
+                    )}
+                    {item.type === 'context_suggestion' && (
+                      <span className="ui-badge ui-badge--identity">{t('launcher.badgeContext')}</span>
+                    )}
                     {item.type === 'builtin_tool' && <span className="ui-badge">{t('launcher.badgeTool')}</span>}
                     {item.type === 'vault_capsule' && (
                       <span className="ui-badge ui-badge--identity">{t('launcher.badgeCapsule')}</span>
@@ -1532,15 +2423,21 @@ export default function Launcher({
                     )}
                     <kbd className="ui-kbd">↵</kbd>
                     <span>
-                      {item.type === 'command'
-                        ? item.parsed.ready
-                          ? t('launcher.run')
-                          : t('launcher.commandEnterArguments')
-                        : item.type === 'command_sub' || item.type === 'command_choice'
-                          ? t('launcher.commandComplete')
-                          : item.type === 'mac_app'
-                            ? t('launcher.launch')
-                            : t('launcher.open')}
+                      {item.type === 'instant_answer'
+                        ? t('launcher.copy')
+                        : item.type === 'context_suggestion'
+                          ? item.suggestion.action.kind === 'copy_text'
+                            ? t('launcher.copy')
+                            : t('launcher.open')
+                          : item.type === 'command'
+                            ? item.parsed.ready
+                              ? t('launcher.run')
+                              : t('launcher.commandEnterArguments')
+                            : item.type === 'command_sub' || item.type === 'command_choice'
+                              ? t('launcher.commandComplete')
+                              : item.type === 'mac_app'
+                                ? t('launcher.launch')
+                                : t('launcher.open')}
                     </span>
                   </div>
                 )}
@@ -1585,9 +2482,57 @@ export default function Launcher({
       </>
       )}
 
+      {actionSheetOpen && selectedItem && selectedItemActions.length > 0 && (
+        <div
+          className="ui-launcher__actions-backdrop"
+          data-action-sheet
+          onClick={() => {
+            setActionSheetOpen(false)
+            requestAnimationFrame(() => inputRef.current?.focus())
+          }}
+        >
+          <div
+            className="ui-launcher__actions-sheet"
+            role="menu"
+            aria-label={t('launcher.actionsTitle', { title: selectedItem.title })}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="ui-launcher__actions-head">
+              <span className="truncate">{t('launcher.actionsTitle', { title: selectedItem.title })}</span>
+              <kbd className="ui-kbd">Esc</kbd>
+            </div>
+            <div className="ui-launcher__actions-list">
+              {selectedItemActions.map((act, idx) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  role="menuitem"
+                  data-selected={idx === actionSheetIndex}
+                  className={`ui-launcher__action-row ${idx === actionSheetIndex ? 'is-selected' : ''}`}
+                  onMouseEnter={() => setActionSheetIndex(idx)}
+                  onClick={() => {
+                    setActionSheetOpen(false)
+                    void act.run()
+                    requestAnimationFrame(() => inputRef.current?.focus())
+                  }}
+                >
+                  <Icon name={act.icon} size={13} />
+                  <span className="truncate">{act.label}</span>
+                  {act.hint && <span className="ui-launcher__action-row-hint">{act.hint}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="ui-launcher__foot">
         <div className="ui-foot-group">
-          {imeBlocked ? (
+          {copiedToast ? (
+            <span className="ui-foot-item text-[var(--ink-text)]" data-copied-toast>
+              <Icon name="check" size={12} /> {copiedToast}
+            </span>
+          ) : imeBlocked ? (
             <span className="ui-foot-item text-[var(--ink-warn-text)]" data-ime-blocked>
               <Icon name="info" size={12} /> {t('launcher.commandImeBlocked')}
             </span>
@@ -1610,11 +2555,15 @@ export default function Launcher({
               </span>
             )
           ) : null}
-          {!stageTool && !(inCommandMode && parsedCommand && !parsedCommand.ready) && (
+          {canBrowseCommandHistory ? (
+            <span className="ui-foot-item">
+              <kbd className="ui-kbd">↑↓</kbd> {t('launcher.historyHint')}
+            </span>
+          ) : !stageTool && !(inCommandMode && parsedCommand && !parsedCommand.ready) ? (
             <span className="ui-foot-item">
               <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
             </span>
-          )}
+          ) : null}
           {stageTool && (
             <span className="ui-foot-item">
               <kbd className="ui-kbd">↑↓</kbd> {t('launcher.navigate')}
@@ -1622,7 +2571,13 @@ export default function Launcher({
           )}
           <span className="ui-foot-item">
             <kbd className="ui-kbd">Esc</kbd>{' '}
-            {stageTool ? t('quickPanel.backShort') : result ? t('launcher.commandCloseResult') : t('launcher.exit')}
+            {actionSheetOpen
+              ? t('launcher.exit')
+              : stageTool
+                ? t('quickPanel.backShort')
+                : result
+                  ? t('launcher.commandCloseResult')
+                  : t('launcher.exit')}
           </span>
         </div>
         <div className="ui-foot-group ui-foot-right">
@@ -1630,6 +2585,18 @@ export default function Launcher({
             <span className="ui-foot-item truncate text-[var(--ink-warn-text)]" title={apiError || openError}>
               <Icon name="warning" size={12} /> {apiError || openError}
             </span>
+          )}
+          {!stageTool && !showListResult && selectedItemActions.length > 0 && (
+            <button
+              type="button"
+              className="ui-foot-btn"
+              onClick={() => {
+                setActionSheetIndex(0)
+                setActionSheetOpen((v) => !v)
+              }}
+            >
+              <kbd className="ui-kbd">⌘K</kbd> <span>{t('launcher.actions')}</span>
+            </button>
           )}
           {(stageTool ||
             resultPanelUrl ||

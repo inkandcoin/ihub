@@ -2,6 +2,7 @@
 import { t } from './i18n'
 import { apiUrl } from './backendUrl'
 import type { LauncherCommand } from './commandPalette'
+import type { LauncherUsageState } from './frecency'
 
 export type Tool = {
   id: string
@@ -14,6 +15,7 @@ export type Tool = {
   keywords?: string
   panel?: string
   quick_panel?: string
+  accepts?: string[]
   command?: string
 }
 
@@ -407,21 +409,32 @@ let mgmtTokenFetch: Promise<string | null> | null = null
 function readStoredToken(): string | null {
   if (cachedMgmtToken) return cachedMgmtToken
   try {
-    cachedMgmtToken = window.sessionStorage.getItem(MGMT_TOKEN_STORAGE_KEY)
+    cachedMgmtToken =
+      window.sessionStorage.getItem(MGMT_TOKEN_STORAGE_KEY) ||
+      window.localStorage.getItem(MGMT_TOKEN_STORAGE_KEY)
   } catch {
     /* storage unavailable */
   }
   return cachedMgmtToken
 }
 
-function storeToken(tok: string | null) {
+function storeToken(tok: string | null, persist = false) {
   cachedMgmtToken = tok
   try {
-    if (tok) window.sessionStorage.setItem(MGMT_TOKEN_STORAGE_KEY, tok)
-    else window.sessionStorage.removeItem(MGMT_TOKEN_STORAGE_KEY)
+    if (tok) {
+      window.sessionStorage.setItem(MGMT_TOKEN_STORAGE_KEY, tok)
+      if (persist) window.localStorage.setItem(MGMT_TOKEN_STORAGE_KEY, tok)
+    } else {
+      window.sessionStorage.removeItem(MGMT_TOKEN_STORAGE_KEY)
+      window.localStorage.removeItem(MGMT_TOKEN_STORAGE_KEY)
+    }
   } catch {
     /* ignore */
   }
+}
+
+export function setManagementToken(token: string | null, persist = true) {
+  storeToken(token && token.trim() ? token.trim() : null, persist)
 }
 
 async function bootstrapManagementToken(): Promise<string | null> {
@@ -446,10 +459,6 @@ async function bootstrapManagementToken(): Promise<string | null> {
     })()
   }
   return mgmtTokenFetch
-}
-
-export function setManagementToken(token: string | null) {
-  storeToken(token && token.trim() ? token.trim() : null)
 }
 
 async function request<T>(
@@ -538,10 +547,23 @@ export const api = {
       plugins_running: number
     }>('/api/health', {}, { timeoutMs: 5_000 }),
   commands: () => request<{ ok: boolean; commands: LauncherCommandEntry[] }>('/api/commands'),
+  launcherUsage: () =>
+    request<{ ok: true } & LauncherUsageState>('/api/launcher/usage', {}, { timeoutMs: 5_000 }),
+  recordLauncherHit: (key: string) =>
+    request<{ ok: true } & LauncherUsageState>(
+      '/api/launcher/usage/hit',
+      { method: 'POST', body: JSON.stringify({ key }) },
+      { timeoutMs: 5_000 },
+    ),
   openExternalUrl: (url: string, opts?: { reuse?: boolean; reuseWorkbench?: boolean }) =>
     request<{ ok: boolean; target?: string; reused?: boolean }>('/api/window/open', {
       method: 'POST',
       body: JSON.stringify({ url, reuse: opts?.reuse ?? false, reuseWorkbench: opts?.reuseWorkbench ?? false }),
+    }),
+  popoutWindow: (url: string, title?: string) =>
+    request<{ ok: boolean; mode: 'desktop' | 'browser'; url: string }>('/api/window/popout', {
+      method: 'POST',
+      body: JSON.stringify({ url, title: title ?? '' }),
     }),
   runCommand: (payload: { command: string; sub?: string; argv: string[] }) =>
     request<{ ok: boolean; result: CommandRunResult }>(

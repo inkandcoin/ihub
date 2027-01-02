@@ -33,10 +33,13 @@ type WindowHooks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
+	OpenPopout           func(targetURL, title string)
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)
 	SetWidgetAlwaysOnTop func(bool)
+	ReloadShortcuts      func(map[string]string)
+	RefreshTrayStatus    func()
 }
 
 // Dependencies groups all core modules served by the HTTP handler.
@@ -107,16 +110,17 @@ type CellBlock struct {
 
 // ToolEntry represents a workbench tool or plugin exposed on GET /api/tools.
 type ToolEntry struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Icon        string `json:"icon"`
-	AppIcon     string `json:"app_icon,omitempty"`
-	Description string `json:"description"`
-	Keywords    string `json:"keywords,omitempty"`
-	Ready       bool   `json:"ready"`
-	Status      string `json:"status"`
-	Panel       string `json:"panel,omitempty"`
-	QuickPanel  string `json:"quick_panel,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Icon        string   `json:"icon"`
+	AppIcon     string   `json:"app_icon,omitempty"`
+	Description string   `json:"description"`
+	Keywords    string   `json:"keywords,omitempty"`
+	Ready       bool     `json:"ready"`
+	Status      string   `json:"status"`
+	Panel       string   `json:"panel,omitempty"`
+	QuickPanel  string   `json:"quick_panel,omitempty"`
+	Accepts     []string `json:"accepts,omitempty"`
 }
 
 // NewHandler constructs the unified router with subdomain plugin isolation
@@ -129,6 +133,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		deps.Plugins.SetClipboardStore(deps.Clipboard)
 		deps.Plugins.SetBuiltinHooks(deps.WindowHooks.HideLauncher)
 	}
+	usageStore := launcher.NewUsageStore(deps.Paths)
 	mux := http.NewServeMux()
 
 	// Host API endpoints (strictly guarded against isolated HTML origins; NO Web plugin install routes).
@@ -190,6 +195,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				Status:      "ok",
 				Panel:       p.PanelURL,
 				QuickPanel:  p.QuickPanelURL,
+				Accepts:     p.Accepts,
 			})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "tools": tools})
@@ -198,6 +204,18 @@ func NewHandler(deps Dependencies) http.Handler {
 	api.HandleFunc("GET /api/commands", func(w http.ResponseWriter, r *http.Request) {
 		cfg, _, _ := config.LoadFrom(deps.Paths.ConfigFile)
 		locale := i18n.ResolveLocale(r.URL.Query().Get("locale"), cfg.Locale)
+		if r.URL.Query().Get("schema") == "1" || r.URL.Query().Get("schema") == "true" {
+			schemas := []map[string]any{}
+			if deps.Plugins != nil {
+				schemas = deps.Plugins.CLICommandsSchema(locale)
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"schema": "https://json-schema.org/draft/2020-12/schema",
+				"tools":  schemas,
+			})
+			return
+		}
 		commands := []map[string]any{}
 		if deps.Plugins != nil {
 			commands = deps.Plugins.CLICommandsCatalog(locale, requestBaseURL(r))
@@ -231,7 +249,40 @@ func NewHandler(deps Dependencies) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cliErr.Message, "hint": cliErr.Hint})
 			return
 		}
+		if result.OK {
+			_, _ = usageStore.RecordCommand(body.Command, formatHistoryCommandLine(body.Command, body.Sub, body.Argv))
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+	}))
+
+	api.HandleFunc("GET /api/launcher/usage", func(w http.ResponseWriter, r *http.Request) {
+		snap := usageStore.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"frecency":        snap.Frecency,
+			"command_history": snap.CommandHistory,
+		})
+	})
+
+	api.HandleFunc("POST /api/launcher/usage/hit", withManagementAuth(deps, func(w http.ResponseWriter, r *http.Request) {
+		locale := localeForRequest(r, deps.Paths)
+		var body struct {
+			Key string `json:"key"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": i18n.T(locale, "err.bad_json")})
+			return
+		}
+		snap, err := usageStore.RecordHit(body.Key)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":              true,
+			"frecency":        snap.Frecency,
+			"command_history": snap.CommandHistory,
+		})
 	}))
 
 	api.HandleFunc("GET /api/dashboard/wall", func(w http.ResponseWriter, r *http.Request) {
@@ -350,9 +401,13 @@ func NewHandler(deps Dependencies) http.Handler {
 				"hotkeys": map[string]string{
 					"toggle_panel": cfg.Launcher.Hotkey,
 				},
+				"shortcuts":        cfg.Launcher.Shortcuts,
+				"tray_status_cell": cfg.Launcher.TrayStatusCell,
 				"launcher": map[string]any{
 					"idle_destroy_seconds": cfg.Launcher.IdleDestroySeconds,
 					"show_on_start":        cfg.Launcher.ShowOnStart,
+					"shortcuts":            cfg.Launcher.Shortcuts,
+					"tray_status_cell":     cfg.Launcher.TrayStatusCell,
 				},
 			},
 		})
@@ -375,7 +430,7 @@ func NewHandler(deps Dependencies) http.Handler {
 				updates[k] = v
 			}
 		}
-		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "favorite_tools", "recent_tools", "panel_isolation", "capsules_dir", "capsules_enabled", "capsules_connect_hosts"} {
+		for _, k := range []string{"locale", "ui_language", "skin", "theme", "app_name", "hotkey", "idle_destroy_seconds", "favorite_tools", "recent_tools", "shortcuts", "tray_status_cell", "panel_isolation", "capsules_dir", "capsules_enabled", "capsules_connect_hosts"} {
 			if v, exists := raw[k]; exists {
 				updates[k] = v
 			}
@@ -404,6 +459,18 @@ func NewHandler(deps Dependencies) http.Handler {
 			return
 		}
 		cfg, etag, _ := config.LoadFrom(deps.Paths.ConfigFile)
+		if _, changed := updates["shortcuts"]; changed && deps.WindowHooks.ReloadShortcuts != nil {
+			deps.WindowHooks.ReloadShortcuts(cfg.Launcher.Shortcuts)
+		}
+		if _, changed := updates["launcher.shortcuts"]; changed && deps.WindowHooks.ReloadShortcuts != nil {
+			deps.WindowHooks.ReloadShortcuts(cfg.Launcher.Shortcuts)
+		}
+		if _, changed := updates["tray_status_cell"]; changed && deps.WindowHooks.RefreshTrayStatus != nil {
+			deps.WindowHooks.RefreshTrayStatus()
+		}
+		if _, changed := updates["launcher.tray_status_cell"]; changed && deps.WindowHooks.RefreshTrayStatus != nil {
+			deps.WindowHooks.RefreshTrayStatus()
+		}
 		locale := i18n.ResolveLocale("", cfg.Locale)
 		w.Header().Set("ETag", etag)
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -418,6 +485,8 @@ func NewHandler(deps Dependencies) http.Handler {
 				"app_name":               cfg.AppName,
 				"favorite_tools":         cfg.Launcher.FavoriteTools,
 				"recent_tools":           cfg.Launcher.RecentTools,
+				"shortcuts":              cfg.Launcher.Shortcuts,
+				"tray_status_cell":       cfg.Launcher.TrayStatusCell,
 				"panel_isolation":        cfg.Plugins.PanelIsolation,
 				"capsules_dir":           cfg.Capsules.Dir,
 				"capsules_enabled":       cfg.Capsules.Enabled == nil || *cfg.Capsules.Enabled,
@@ -528,6 +597,27 @@ func NewHandler(deps Dependencies) http.Handler {
 			deps.WindowHooks.OpenWidget()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	api.HandleFunc("POST /api/window/popout", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			URL   string `json:"url"`
+			Title string `json:"title"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		target, err := resolvePopoutTarget(requestBaseURL(r), body.URL)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if deps.WindowHooks.OpenPopout != nil {
+			deps.WindowHooks.OpenPopout(target, strings.TrimSpace(body.Title))
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": "desktop", "url": target})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": "browser", "url": target})
 	})
 	api.HandleFunc("POST /api/window/widget-always-on-top", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -715,6 +805,9 @@ func NewHandler(deps Dependencies) http.Handler {
 	// Embedded React + Tailwind + react-grid-layout Web UI (SPA fallback to index.html).
 	webFS, _ := fs.Sub(web.FS, "dist")
 	fileServer := http.FileServer(http.FS(webFS))
+	mux.HandleFunc("GET /newtab", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/", http.StatusFound)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		cleaned := strings.TrimPrefix(r.URL.Path, "/")
 		if cleaned == "" || cleaned == "index.html" {
@@ -735,6 +828,10 @@ func NewHandler(deps Dependencies) http.Handler {
 	// Top-level dispatcher: intercept <id>.ihub.localhost first so isolated plugin origins
 	// NEVER reach host /api/* routes!
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/__ihub/capsule-kit.js" {
+			serveCapsuleKitJS(w, r)
+			return
+		}
 		// Read-only theme/skin tokens for standalone direct pages (not under /api/ so subdomain proxy never swallows it).
 		if r.URL.Path == "/__ihub/theme" {
 			if r.Method != http.MethodGet {
@@ -1013,6 +1110,37 @@ func resolveOpenTarget(reqBase, tool, path, rawURL string) (string, error) {
 	}
 }
 
+// resolvePopoutTarget strictly restricts pop-out floating WebViews to same-host loopback
+// or isolated <id>.ihub.localhost plugin origins so arbitrary external sites cannot be popped out.
+func resolvePopoutTarget(reqBase, rawURL string) (string, error) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return "", errors.New("url is required")
+	}
+	base, err := url.Parse(reqBase)
+	if err != nil || base.Host == "" {
+		base, _ = url.Parse("http://127.0.0.1:8790")
+	}
+	if strings.HasPrefix(rawURL, "/") {
+		return base.Scheme + "://" + base.Host + rawURL, nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "", errors.New("invalid popout URL")
+	}
+	reqHost := strings.ToLower(base.Hostname())
+	reqPort := base.Port()
+	targetHost := strings.ToLower(u.Hostname())
+	targetPort := u.Port()
+	sameLoopback := (targetHost == reqHost || targetHost == "127.0.0.1" || targetHost == "localhost") && targetPort == reqPort
+	_, isPluginSub := extractPluginSubdomain(u.Host)
+	pluginSamePort := isPluginSub && targetPort == reqPort
+	if !sameLoopback && !pluginSamePort {
+		return "", errors.New("popout only allows local ihub or plugin origins")
+	}
+	return u.String(), nil
+}
+
 func applySettingUpdate(doc *yaml.Node, key string, val any) error {
 	encode := func(v any) (*yaml.Node, error) {
 		var n yaml.Node
@@ -1066,6 +1194,45 @@ func applySettingUpdate(doc *yaml.Node, key string, val any) error {
 			return err
 		}
 		return config.SetYAMLPath(doc, []string{"launcher", "recent_tools"}, n)
+	case "shortcuts", "launcher.shortcuts":
+		rawMap, ok := val.(map[string]any)
+		if !ok {
+			return errors.New("shortcuts must be a map of hotkey -> tool id")
+		}
+		cleaned := make(map[string]string, len(rawMap))
+		for k, v := range rawMap {
+			accel := strings.TrimSpace(k)
+			toolID, ok := v.(string)
+			if !ok {
+				return errors.New("shortcut target must be a string")
+			}
+			toolID = strings.TrimSpace(toolID)
+			if accel == "" || toolID == "" {
+				continue
+			}
+			if len(accel) > 64 || strings.ContainsAny(accel, "\r\n\x00") {
+				return errors.New("invalid shortcut accelerator")
+			}
+			if len(toolID) > 64 || strings.ContainsAny(toolID, "/\\ \r\n\t\x00") {
+				return errors.New("invalid shortcut target tool id")
+			}
+			cleaned[accel] = toolID
+		}
+		n, err := encode(cleaned)
+		if err != nil {
+			return err
+		}
+		return config.SetYAMLPath(doc, []string{"launcher", "shortcuts"}, n)
+	case "tray_status_cell", "launcher.tray_status_cell":
+		s, ok := val.(string)
+		if !ok {
+			return errors.New("tray_status_cell must be a string")
+		}
+		clean := strings.TrimSpace(s)
+		if len(clean) > 128 || strings.ContainsAny(clean, "\r\n\x00") {
+			return errors.New("invalid tray_status_cell")
+		}
+		return config.SetYAMLPath(doc, []string{"launcher", "tray_status_cell"}, scalarNode(clean))
 	case "panel_isolation":
 		if s, ok := val.(string); ok && (s == "subdomain" || s == "off") {
 			return config.SetYAMLPath(doc, []string{"plugins", "panel_isolation"}, scalarNode(s))
@@ -1224,6 +1391,24 @@ func pickZh(zh bool, zhText, enText string) string {
 
 func scalarNode(val string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
+}
+
+func formatHistoryCommandLine(command, sub string, argv []string) string {
+	parts := []string{strings.TrimSpace(command)}
+	if s := strings.TrimSpace(sub); s != "" {
+		parts = append(parts, s)
+	}
+	for _, arg := range argv {
+		if arg == "" {
+			continue
+		}
+		if strings.ContainsAny(arg, " \t\"'") {
+			parts = append(parts, fmt.Sprintf("%q", arg))
+		} else {
+			parts = append(parts, arg)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

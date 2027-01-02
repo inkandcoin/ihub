@@ -15,6 +15,12 @@
   ],
   "transport": "auto",
   "panel": "panel",
+  "launcher": {
+    "accepts": [
+      "json",
+      "url"
+    ]
+  },
   "cache_ttl_seconds": 60,
   "idle_timeout_seconds": 120,
   "api_prefixes": [

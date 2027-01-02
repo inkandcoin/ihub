@@ -25,6 +25,11 @@ func TestValidateCLIDeclarations(t *testing.T) {
 	if err := ValidateCLI(validLeaf); err != nil {
 		t.Fatalf("valid spec rejected: %v", err)
 	}
+	for _, r := range []string{"list", "list-detail", "grid"} {
+		if err := ValidateCLI(&CLISpec{Command: "foo", Method: "GET", Path: "/api/x", Render: r}); err != nil {
+			t.Fatalf("render %q should be valid: %v", r, err)
+		}
+	}
 
 	cases := map[string]*CLISpec{
 		"host collision":    {Command: "plugin", Method: "GET", Path: "/api/x"},
@@ -36,7 +41,7 @@ func TestValidateCLIDeclarations(t *testing.T) {
 		"short reserved":    {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "huh", Short: "h"}}},
 		"nargs on flag":     {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "x", Nargs: "*"}}},
 		"bad render face":   {Command: "foo", Method: "GET", Path: "/api/x", Render: "markdown"},
-		"bad render sub":    {Command: "foo", Subcommands: []CLISubcommand{{Name: "a", Method: "GET", Path: "/api/x", Render: "grid"}}},
+		"bad render sub":    {Command: "foo", Subcommands: []CLISubcommand{{Name: "a", Method: "GET", Path: "/api/x", Render: "table"}}},
 		"bool default true": {Command: "foo", Method: "GET", Path: "/api/x", Params: []CLIParam{{Name: "f", Type: "bool", Default: true, HasDefault: true}}},
 		"placeholder unbound": {
 			Command: "foo", Method: "GET", Path: "/api/x/{id}", Params: []CLIParam{{Name: "other", Positional: true}},

@@ -75,6 +75,7 @@ type Info struct {
 	HasPanel                  bool     `json:"has_panel"`
 	PanelURL                  string   `json:"panel_url,omitempty"`
 	QuickPanelURL             string   `json:"quick_panel_url,omitempty"`
+	Accepts                   []string `json:"accepts,omitempty"`
 	Transport                 string   `json:"transport"`
 	CacheTTLSeconds           int      `json:"cache_ttl_seconds"`
 	IdleTimeoutSeconds        int      `json:"idle_timeout_seconds"`
@@ -88,11 +89,41 @@ type Info struct {
 	InProcessOnly             bool     `json:"inprocess_only"`
 }
 
-// LauncherSpec declares optional launcher-specific presentation overrides.
+// LauncherSpec declares optional launcher-specific presentation and context-routing overrides.
 // QuickPanel points to an HTML file (or directory with index.html) inside Panel:
 // either relative to Panel ("quick.html", ".") or from the plugin root ("panel/quick.html").
+// Accepts declares clipboard/context kinds this plugin handles (text, url, color, code, json, image).
 type LauncherSpec struct {
-	QuickPanel string `json:"quick_panel,omitempty"`
+	QuickPanel string   `json:"quick_panel,omitempty"`
+	Accepts    []string `json:"accepts,omitempty"`
+}
+
+var allowedLauncherAccepts = map[string]bool{
+	"text":  true,
+	"url":   true,
+	"color": true,
+	"code":  true,
+	"json":  true,
+	"image": true,
+}
+
+func normalizeLauncherAccepts(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		k := strings.ToLower(strings.TrimSpace(entry))
+		if !allowedLauncherAccepts[k] {
+			return nil, fmt.Errorf("unsupported launcher.accepts kind %q", entry)
+		}
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out, nil
 }
 
 // normalizeQuickPanelRel resolves launcher.quick_panel to a slash-separated path
@@ -172,6 +203,13 @@ func LoadManifest(dir string) (Manifest, error) {
 		if _, err := resolveSafeSubpath(panelRoot, rel); err != nil {
 			return Manifest{}, fmt.Errorf("launcher.quick_panel %q in plugin %q must stay inside panel %q: %w", m.Launcher.QuickPanel, m.ID, m.Panel, err)
 		}
+	}
+	if m.Launcher != nil && len(m.Launcher.Accepts) > 0 {
+		normalized, err := normalizeLauncherAccepts(m.Launcher.Accepts)
+		if err != nil {
+			return Manifest{}, fmt.Errorf("invalid launcher.accepts in plugin %q: %w", m.ID, err)
+		}
+		m.Launcher.Accepts = normalized
 	}
 	if rawAppIcon := strings.TrimSpace(m.AppIcon); rawAppIcon != "" && !isExternalIconURI(rawAppIcon) {
 		if strings.HasPrefix(rawAppIcon, "/") || strings.HasPrefix(rawAppIcon, "\\") || filepath.IsAbs(rawAppIcon) {

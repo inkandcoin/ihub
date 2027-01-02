@@ -55,11 +55,13 @@ type ServerConfig struct {
 
 // LauncherConfig controls the desktop tray, hotkey, and idle WebView lifecycle.
 type LauncherConfig struct {
-	Hotkey             string   `yaml:"hotkey" json:"hotkey"`
-	IdleDestroySeconds int      `yaml:"idle_destroy_seconds" json:"idle_destroy_seconds"`
-	ShowOnStart        bool     `yaml:"show_on_start" json:"show_on_start"`
-	FavoriteTools      []string `yaml:"favorite_tools,omitempty" json:"favorite_tools,omitempty"`
-	RecentTools        []string `yaml:"recent_tools,omitempty" json:"recent_tools,omitempty"`
+	Hotkey             string            `yaml:"hotkey" json:"hotkey"`
+	IdleDestroySeconds int               `yaml:"idle_destroy_seconds" json:"idle_destroy_seconds"`
+	ShowOnStart        bool              `yaml:"show_on_start" json:"show_on_start"`
+	FavoriteTools      []string          `yaml:"favorite_tools,omitempty" json:"favorite_tools,omitempty"`
+	RecentTools        []string          `yaml:"recent_tools,omitempty" json:"recent_tools,omitempty"`
+	Shortcuts          map[string]string `yaml:"shortcuts,omitempty" json:"shortcuts,omitempty"`
+	TrayStatusCell     string            `yaml:"tray_status_cell,omitempty" json:"tray_status_cell,omitempty"`
 }
 
 // WallRegionDecl stores the human-authored metadata of a titled wall group in ihub.yaml.

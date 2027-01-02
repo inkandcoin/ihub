@@ -17,10 +17,13 @@ type DesktopCallbacks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
+	OpenPopout           func(targetURL, title string)
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)
 	SetWidgetAlwaysOnTop func(bool)
+	ReloadShortcuts      func(map[string]string)
+	RefreshTrayStatus    func()
 }
 
 // RunDesktop delegates to the official Wails v3 Server Build in -tags server binaries.

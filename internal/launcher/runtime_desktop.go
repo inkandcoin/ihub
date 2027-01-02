@@ -4,12 +4,15 @@ package launcher
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,10 +31,13 @@ type DesktopCallbacks struct {
 	OpenWall             func()
 	CloseWall            func()
 	OpenWidget           func()
+	OpenPopout           func(targetURL, title string)
 	OpenLauncher         func()
 	HideLauncher         func()
 	SetLauncherPinned    func(bool)
 	SetWidgetAlwaysOnTop func(bool)
+	ReloadShortcuts      func(map[string]string)
+	RefreshTrayStatus    func()
 }
 
 // RunDesktop starts the zero-cgo Wails v3 hybrid desktop app (Scheme A):
@@ -48,12 +54,17 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	var (
 		mu                   sync.Mutex
 		app                  *application.App
+		tray                 *application.SystemTray
 		widgetWin            *application.WebviewWindow
+		popoutWins           = map[string]*application.WebviewWindow{}
 		aotItem              *application.MenuItem
 		launcherWin          *application.WebviewWindow
 		idleTimer            *time.Timer
 		defaultIdleThreshold = time.Duration(cfg.Launcher.IdleDestroySeconds) * time.Second
 		launcherPinned       bool
+		registeredShortcuts  = map[string]string{}
+		mainHotkey           string
+		trayRefreshCh        = make(chan struct{}, 1)
 	)
 	if defaultIdleThreshold <= 0 {
 		defaultIdleThreshold = 1800 * time.Second
@@ -214,19 +225,21 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		}
 	}
 
-	showLauncher := func() {
+	showLauncherWithTarget := func(directTool string) {
 		mu.Lock()
 		if launcherWin != nil {
 			w := launcherWin
-			if w.IsVisible() {
-				mu.Unlock()
-				w.Focus()
-				return
-			}
 			cancelIdleTimerLocked()
 			mu.Unlock()
-			w.Show()
+			if !w.IsVisible() {
+				w.Show()
+			}
 			w.Focus()
+			if directTool != "" {
+				if encoded, err := json.Marshal(directTool); err == nil {
+					w.ExecJS(fmt.Sprintf("window.dispatchEvent(new CustomEvent('ihub:open-tool',{detail:{tool:%s}}))", string(encoded)))
+				}
+			}
 			return
 		}
 		if app == nil {
@@ -235,6 +248,10 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		}
 		cancelIdleTimerLocked()
 		launcherPinned = false
+		launcherURL := baseURL + "/?view=launcher"
+		if directTool != "" {
+			launcherURL += "&stage=" + url.QueryEscape(directTool)
+		}
 		// Blur hiding is handled by our own listener so pin can suspend it dynamically.
 		// Start Hidden and reveal on WebViewDidFinishNavigation (with a safety timer) so
 		// cold starts never flash an empty translucent rectangle while WebKit boots.
@@ -251,7 +268,7 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			// Native keybinding runs in AppKit before DOM dispatch and would close
 			// the whole panel even when Esc is pressed inside a plugin iframe.
 			HideOnEscape: false,
-			URL:             baseURL + "/?view=launcher",
+			URL:             launcherURL,
 			BackgroundType:  application.BackgroundTypeTranslucent,
 			Mac: application.MacWindow{
 				Backdrop:    application.MacBackdropTranslucent,
@@ -350,6 +367,94 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		w.Hide()
 	}
 
+	showLauncher := func() {
+		showLauncherWithTarget("")
+	}
+
+	openPopoutWindow := func(targetURL, title string) {
+		targetURL = strings.TrimSpace(targetURL)
+		if targetURL == "" {
+			return
+		}
+		mu.Lock()
+		if existing, ok := popoutWins[targetURL]; ok && existing != nil {
+			mu.Unlock()
+			existing.Show()
+			existing.Focus()
+			return
+		}
+		if app == nil {
+			mu.Unlock()
+			return
+		}
+		winTitle := strings.TrimSpace(title)
+		if winTitle == "" {
+			winTitle = "ihub"
+		}
+		idx := len(popoutWins) + 1
+		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:        fmt.Sprintf("popout-%d-%d", time.Now().UnixNano(), idx),
+			Title:       winTitle,
+			Width:       480,
+			Height:      560,
+			MinWidth:    320,
+			MinHeight:   280,
+			AlwaysOnTop: true,
+			URL:         targetURL,
+		})
+		popoutWins[targetURL] = w
+		mu.Unlock()
+
+		w.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
+			mu.Lock()
+			if popoutWins[targetURL] == w {
+				delete(popoutWins, targetURL)
+			}
+			mu.Unlock()
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				runtime.GC()
+			}()
+		})
+	}
+
+	reloadShortcuts := func(next map[string]string) {
+		mu.Lock()
+		if app == nil {
+			mu.Unlock()
+			return
+		}
+		for accel := range registeredShortcuts {
+			if accel != mainHotkey {
+				_ = app.GlobalShortcut.Unregister(accel)
+			}
+		}
+		registeredShortcuts = map[string]string{}
+		for rawAccel, rawTool := range next {
+			accel := strings.TrimSpace(rawAccel)
+			toolID := strings.TrimSpace(rawTool)
+			if accel == "" || toolID == "" || accel == mainHotkey {
+				continue
+			}
+			target := toolID
+			if err := app.GlobalShortcut.Register(accel, func() {
+				showLauncherWithTarget(target)
+			}); err != nil {
+				log.Printf("[ihub] failed to register direct shortcut %q -> %q: %v", accel, target, err)
+				continue
+			}
+			registeredShortcuts[accel] = target
+		}
+		mu.Unlock()
+	}
+
+	triggerTrayRefresh := func() {
+		select {
+		case trayRefreshCh <- struct{}{}:
+		default:
+		}
+	}
+
 	toggleLauncher = func() {
 		mu.Lock()
 		if launcherWin != nil {
@@ -387,6 +492,7 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 		OpenWall:     openBrowserWall,
 		CloseWall:    closeWidget,
 		OpenWidget:   openOrFocusWidget,
+		OpenPopout:   openPopoutWindow,
 		OpenLauncher: showLauncher,
 		HideLauncher: hideLauncher,
 		SetLauncherPinned: func(pinned bool) {
@@ -395,6 +501,8 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 			mu.Unlock()
 		},
 		SetWidgetAlwaysOnTop: setWidgetAlwaysOnTop,
+		ReloadShortcuts:      reloadShortcuts,
+		RefreshTrayStatus:    triggerTrayRefresh,
 	})
 
 	go func() {
@@ -422,8 +530,11 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	if hotkey == "" {
 		hotkey = "Option+Shift+Space"
 	}
+	mu.Lock()
+	mainHotkey = hotkey
+	mu.Unlock()
 
-	tray := app.SystemTray.New()
+	tray = app.SystemTray.New()
 	tray.SetTemplateIcon(trayTemplateIcon)
 	tray.SetTooltip(appName)
 	menu := app.Menu.New()
@@ -458,6 +569,71 @@ func RunDesktop(cfg config.Config, locale string, buildHandler func(cb DesktopCa
 	if err := app.GlobalShortcut.Register(hotkey, toggleLauncher); err != nil {
 		log.Printf("[ihub] failed to register global shortcut %q: %v", hotkey, err)
 	}
+	reloadShortcuts(cfg.Launcher.Shortcuts)
+
+	// Zero-WebView menu bar peek: polls SWR-cached wall cells only when launcher.tray_status_cell is set.
+	go func() {
+		httpClient := &http.Client{Timeout: 4 * time.Second}
+		updateTrayPeek := func() {
+			cfgPath := filepath.Join(config.ResolveRoot(), "ihub.yaml")
+			latest, _, err := config.LoadFrom(cfgPath)
+			if err != nil {
+				return
+			}
+			cellID := strings.TrimSpace(latest.Launcher.TrayStatusCell)
+			if cellID == "" {
+				tray.SetLabel("")
+				return
+			}
+			resp, err := httpClient.Get(baseURL + "/api/dashboard/cells")
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			var payload struct {
+				Cells []struct {
+					ID      string `json:"id"`
+					Summary string `json:"summary"`
+					Title   string `json:"title"`
+				} `json:"cells"`
+			}
+			if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+				return
+			}
+			for _, c := range payload.Cells {
+				if c.ID == cellID {
+					txt := strings.TrimSpace(c.Summary)
+					if txt == "" {
+						txt = strings.TrimSpace(c.Title)
+					}
+					runes := []rune(txt)
+					if len(runes) > 24 {
+						txt = string(runes[:23]) + "…"
+					}
+					if txt != "" {
+						tray.SetLabel(" " + txt)
+					} else {
+						tray.SetLabel("")
+					}
+					return
+				}
+			}
+			tray.SetLabel("")
+		}
+
+		time.Sleep(1500 * time.Millisecond)
+		updateTrayPeek()
+		ticker := time.NewTicker(45 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				updateTrayPeek()
+			case <-trayRefreshCh:
+				updateTrayPeek()
+			}
+		}
+	}()
 
 	if cfg.Launcher.ShowOnStart {
 		go func() {

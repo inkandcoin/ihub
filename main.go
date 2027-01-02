@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -71,20 +72,27 @@ func run(args []string) int {
 		return runHealth(paths, locale, args[1:])
 	case "wall":
 		return runWall(paths, args[1:])
+	case "capsule":
+		return runCapsuleCmd(paths, locale, args[1:])
 	case "capsules":
+		if len(args) > 1 && args[1] == "new" {
+			return runCapsuleNew(paths, locale, args[2:])
+		}
 		return runCapsules(paths, locale, args[1:])
+	case "commands":
+		return runCommands(paths, locale, args[1:])
 	case "clipboard", "cb":
 		return runClipboard(paths, locale, args[1:])
 	case "plugin":
 		return runPlugin(paths, cfg, locale, args[1:])
 	case "auth":
-		return runAuth(paths, locale, args[1:])
+		return runAuth(paths, cfg, locale, args[1:])
 	default:
 		return runPluginCLI(paths, cfg, locale, args)
 	}
 }
 
-func runAuth(paths config.Paths, locale string, args []string) int {
+func runAuth(paths config.Paths, cfg config.Config, locale string, args []string) int {
 	if len(args) == 0 || args[0] == "token" {
 		tok, err := server.EnsureManagementToken(paths)
 		if err != nil {
@@ -98,12 +106,87 @@ func runAuth(paths config.Paths, locale string, args []string) int {
 		}
 		return 0
 	}
+	if args[0] == "pair" {
+		fs := flag.NewFlagSet("auth pair", flag.ContinueOnError)
+		port := fs.Int("port", cfg.Server.Port, "listening port")
+		asJSON := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		tok, err := server.EnsureManagementToken(paths)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		p := *port
+		if p <= 0 {
+			p = config.DefaultPort
+		}
+		urls := localPairingURLs(p)
+		if *asJSON {
+			printJSON(map[string]any{
+				"ok":        true,
+				"token":     tok,
+				"pair_urls": urls,
+				"header":    "X-IHub-Management-Token",
+			})
+			return 0
+		}
+		zh := i18n.NormalizeLocale(locale) == i18n.LocaleZhCN
+		if zh {
+			fmt.Println("远程设备（手机 / iPad / 局域网浏览器）配对指引：")
+			fmt.Println("1. 确认 ihub 正在监听局域网地址（例如：ihub serve --host 0.0.0.0）")
+			fmt.Println("2. 在远程浏览器打开以下配对页面（可添加到主屏幕作为 PWA 使用）：")
+			for _, u := range urls {
+				fmt.Printf("   %s\n", u)
+			}
+			fmt.Printf("3. 在弹出的配对框中粘贴管理令牌（切勿放入 URL 参数）：\n   %s\n", tok)
+		} else {
+			fmt.Println("Remote device pairing (phone / iPad / LAN browser):")
+			fmt.Println("1. Ensure ihub is reachable on your LAN (e.g. `ihub serve --host 0.0.0.0`).")
+			fmt.Println("2. Open one of these pairing URLs on the remote device (can be added to Home Screen as a PWA):")
+			for _, u := range urls {
+				fmt.Printf("   %s\n", u)
+			}
+			fmt.Printf("3. Paste this management token into the pairing prompt (never pass it in a URL):\n   %s\n", tok)
+		}
+		return 0
+	}
 	if i18n.NormalizeLocale(locale) == i18n.LocaleZhCN {
-		fmt.Fprintf(os.Stderr, "未知 auth 子命令 %q（支持：token）\n", args[0])
+		fmt.Fprintf(os.Stderr, "未知 auth 子命令 %q（支持：token | pair）\n", args[0])
 	} else {
-		fmt.Fprintf(os.Stderr, "unknown auth subcommand %q (supported: token)\n", args[0])
+		fmt.Fprintf(os.Stderr, "unknown auth subcommand %q (supported: token | pair)\n", args[0])
 	}
 	return 2
+}
+
+func localPairingURLs(port int) []string {
+	var out []string
+	ifaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range ifaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, addr := range addrs {
+				ipNet, ok := addr.(*net.IPNet)
+				if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+					continue
+				}
+				if v4 := ipNet.IP.To4(); v4 != nil {
+					out = append(out, fmt.Sprintf("http://%s:%d/?pair=1", v4.String(), port))
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, fmt.Sprintf("http://127.0.0.1:%d/?pair=1", port))
+	}
+	return out
 }
 
 func runDesktop(paths config.Paths, cfg config.Config, locale string) int {
@@ -141,10 +224,13 @@ func runDesktop(paths config.Paths, cfg config.Config, locale string) int {
 				OpenWall:             cb.OpenWall,
 				CloseWall:            cb.CloseWall,
 				OpenWidget:           cb.OpenWidget,
+				OpenPopout:           cb.OpenPopout,
 				OpenLauncher:         cb.OpenLauncher,
 				HideLauncher:         cb.HideLauncher,
 				SetLauncherPinned:    cb.SetLauncherPinned,
 				SetWidgetAlwaysOnTop: cb.SetWidgetAlwaysOnTop,
+				ReloadShortcuts:      cb.ReloadShortcuts,
+				RefreshTrayStatus:    cb.RefreshTrayStatus,
 			},
 		})
 	})
@@ -434,6 +520,8 @@ func runPlugin(paths config.Paths, cfg config.Config, locale string, args []stri
 	defer mgr.Close()
 
 	switch args[0] {
+	case "init":
+		return runPluginInit(locale, args[1:])
 	case "runtime":
 		pos := []string{}
 		loc := locale
@@ -823,10 +911,11 @@ Usage:
   ihub serve [flags]       Run headless HTTP server (--host, --port)
   ihub health [--json]     Show version, locale & config root
   ihub wall [--json]       Show information wall snapshot
-  ihub capsules [--json]   List single-file HTML capsules
+  ihub capsules [--json]   List single-file HTML capsules (or: ihub capsule new <id>)
+  ihub commands [--schema] List plugin CLI commands or export JSON Schema for AI agents
   ihub clipboard <subcmd>  Manage clipboard history (list | add | pin | delete | clear)
-  ihub plugin <subcmd>     Manage plugins (list | link | install | remove | enable | disable | tiles)
-  ihub auth token          Print the management token for remote/API management requests
+  ihub plugin <subcmd>     Manage plugins (list | init | link | install | remove | enable | disable | tiles)
+  ihub auth <token|pair>   Print management token or pairing instructions for remote devices
   ihub <plugin-cmd> ...    Run a plugin's declared CLI command (e.g. ihub zdic 汉, ihub rclone list)
 `, config.Version)
 }
@@ -843,6 +932,7 @@ func printClipboardUsage() {
 func printPluginUsage() {
 	fmt.Println(`Usage:
   ihub plugin list [--locale en|zh-CN] [--json]
+  ihub plugin init [--dir <path>] [--lang go|py] <id>
   ihub plugin link [--force] <local-dir>
   ihub plugin install [--subdir <dir>] [--force] <path | owner/repo | git-url>
   ihub plugin remove <id>

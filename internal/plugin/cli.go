@@ -30,7 +30,9 @@ var HostCommandNames = map[string]bool{
 	"serve":          true,
 	"health":         true,
 	"wall":           true,
+	"capsule":        true,
 	"capsules":       true,
+	"commands":       true,
 	"clipboard":      true,
 	"cb":             true,
 	"plugin":         true,
@@ -280,10 +282,10 @@ func validateCLITextField(tf, where string) error {
 // always stays text (or --json); render only changes how the launcher draws result.data.
 func validateCLIRender(render, where string) error {
 	switch render {
-	case "", "list":
+	case "", "list", "list-detail", "grid":
 		return nil
 	default:
-		return fmt.Errorf("cli %s: unsupported render %q (want list)", where, render)
+		return fmt.Errorf("cli %s: unsupported render %q (want list, list-detail, or grid)", where, render)
 	}
 }
 
@@ -620,6 +622,106 @@ func (m *Manager) CLINames(locale string) []string {
 		names = append(names, e.spec.Command)
 	}
 	return names
+}
+
+// CLICommandsSchema emits a machine-readable JSON Schema catalog of all enabled plugin
+// CLI commands and subcommands so external scripts and AI agents can discover and invoke
+// `ihub <cmd> ... --json` without embedding an MCP server in the host core.
+func (m *Manager) CLICommandsSchema(locale string) []map[string]any {
+	entries := m.discoverCLIEntries(locale, "")
+	out := make([]map[string]any, 0, len(entries))
+
+	buildInputSchema := func(params []CLIParam) map[string]any {
+		props := make(map[string]any, len(params))
+		required := make([]string, 0)
+		for _, p := range params {
+			jsonType := "string"
+			switch p.paramType() {
+			case "int":
+				jsonType = "integer"
+			case "float":
+				jsonType = "number"
+			case "bool":
+				jsonType = "boolean"
+			}
+			var prop map[string]any
+			if (p.Nargs == "*" || p.Nargs == "+") && !p.HasJoin {
+				prop = map[string]any{
+					"type":  "array",
+					"items": map[string]any{"type": jsonType},
+				}
+			} else {
+				prop = map[string]any{"type": jsonType}
+			}
+			if h := p.Help.Resolve(locale, ""); h != "" {
+				prop["description"] = h
+			}
+			if len(p.Choices) > 0 {
+				prop["enum"] = p.Choices
+			}
+			if p.HasDefault {
+				prop["default"] = p.Default
+			}
+			prop["x-positional"] = p.Positional
+			if !p.Positional {
+				prop["x-flag"] = p.flagLabel()
+				if p.Short != "" {
+					prop["x-short"] = "-" + p.Short
+				}
+			}
+			props[p.Name] = prop
+			if p.resolvedRequired() {
+				required = append(required, p.Name)
+			}
+		}
+		schema := map[string]any{
+			"type":       "object",
+			"properties": props,
+		}
+		if len(required) > 0 {
+			schema["required"] = required
+		}
+		return schema
+	}
+
+	for _, e := range entries {
+		if len(e.spec.Subcommands) > 0 {
+			for _, sub := range e.spec.Subcommands {
+				render := sub.Render
+				if render == "" {
+					render = e.spec.Render
+				}
+				desc := sub.Help.Resolve(locale, "")
+				if desc == "" {
+					desc = e.spec.Help.Resolve(locale, e.helpPlain)
+				}
+				out = append(out, map[string]any{
+					"name":         e.spec.Command + "." + sub.Name,
+					"command":      e.spec.Command,
+					"subcommand":   sub.Name,
+					"plugin":       e.pluginID,
+					"description":  desc,
+					"invocation":   fmt.Sprintf("ihub %s %s --json", e.spec.Command, sub.Name),
+					"interactive":  sub.Interactive,
+					"implicit":     sub.Implicit,
+					"render":       render,
+					"input_schema": buildInputSchema(sub.Params),
+				})
+			}
+			continue
+		}
+		out = append(out, map[string]any{
+			"name":         e.spec.Command,
+			"command":      e.spec.Command,
+			"plugin":       e.pluginID,
+			"description":  e.spec.Help.Resolve(locale, e.helpPlain),
+			"invocation":   fmt.Sprintf("ihub %s --json", e.spec.Command),
+			"interactive":  e.spec.Interactive,
+			"render":       e.spec.Render,
+			"input_schema": buildInputSchema(e.spec.Params),
+		})
+	}
+	return out
 }
 
 func (m *Manager) findCLIEntry(command, locale string) (*cliFaceEntry, bool) {

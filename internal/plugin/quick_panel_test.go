@@ -86,3 +86,37 @@ func TestLauncherQuickPanelValidationAndURLs(t *testing.T) {
 		t.Fatalf("missing quick_panel should yield empty QuickPanelURL while keeping PanelURL: %+v", found)
 	}
 }
+
+func TestLauncherAcceptsValidation(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ctxplug")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Normalizes case and deduplicates valid kinds.
+	valid := `{"id":"ctxplug","version":"0.1.0","launcher":{"accepts":["JSON","url","json","Color"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(valid), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mf, err := LoadManifest(dir)
+	if err != nil {
+		t.Fatalf("valid accepts should load: %v", err)
+	}
+	want := []string{"json", "url", "color"}
+	if len(mf.Launcher.Accepts) != len(want) {
+		t.Fatalf("accepts = %v, want %v", mf.Launcher.Accepts, want)
+	}
+	for i := range want {
+		if mf.Launcher.Accepts[i] != want[i] {
+			t.Fatalf("accepts[%d] = %q, want %q", i, mf.Launcher.Accepts[i], want[i])
+		}
+	}
+
+	// Rejects unknown kind.
+	bad := `{"id":"ctxplug","version":"0.1.0","launcher":{"accepts":["json","binary_blob"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(dir); err == nil {
+		t.Fatalf("expected invalid accepts kind to be rejected")
+	}
+}

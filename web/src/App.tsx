@@ -3,6 +3,7 @@ import {
   api,
   ApiError,
   pluginConfigs,
+  setManagementToken,
   settings as settingsApi,
   type PluginConfigTool,
   type Tool,
@@ -100,6 +101,13 @@ export default function App() {
   const [webLauncherOpen, setWebLauncherOpen] = useState(false)
   const [webLauncherPinned, setWebLauncherPinned] = useState(false)
   const [launcherNonce, setLauncherNonce] = useState(0)
+  const [pairOpen, setPairOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return new URLSearchParams(window.location.search).get('pair') === '1'
+  })
+  const [pairTokenInput, setPairTokenInput] = useState('')
+  const [pairError, setPairError] = useState('')
+  const [pairBusy, setPairBusy] = useState(false)
   const [tools, setTools] = useState<Tool[]>([])
   const [plugins, setPlugins] = useState<PluginConfigTool[]>([])
   const [apiError, setApiError] = useState<string>('')
@@ -912,6 +920,125 @@ export default function App() {
         </main>
       </div>
       {webLauncherOverlay}
+
+      {/* Mobile touch bottom dock (shown only on <=640px narrow viewports) */}
+      <nav className="ui-mobile-dock" aria-label={lang === 'zh-CN' ? '移动快捷栏' : 'Mobile quick bar'}>
+        <button
+          type="button"
+          className="ui-mobile-dock__search"
+          onClick={() => {
+            setLauncherNonce((n) => n + 1)
+            setWebLauncherOpen(true)
+          }}
+        >
+          <Icon name="search" size={16} />
+          <span className="truncate">
+            {lang === 'zh-CN' ? '搜索工具、胶囊或输入指令…' : 'Search tools, capsules, or commands…'}
+          </span>
+        </button>
+        <button
+          type="button"
+          className={`ui-mobile-dock__btn${isWallTool ? ' is-active' : ''}`}
+          aria-label={t('app.desktop')}
+          onClick={() => handleSelectTool('dashboard')}
+        >
+          <Icon name="home" size={18} />
+        </button>
+        <button
+          type="button"
+          className="ui-mobile-dock__btn"
+          aria-label={lang === 'zh-CN' ? '应用列表' : 'App list'}
+          onClick={() => {
+            setToolMenuOpen((o) => !o)
+            setToolMenuQuery('')
+          }}
+        >
+          <Icon name="grid" size={18} />
+        </button>
+        <button
+          type="button"
+          className="ui-mobile-dock__btn"
+          aria-label={t('app.settings')}
+          onClick={() => setViewMode('settings')}
+        >
+          <Icon name="settings" size={18} />
+        </button>
+      </nav>
+
+      {/* Remote device pairing modal (?pair=1 from `ihub auth pair`) */}
+      {pairOpen && (
+        <div
+          className="ui-pair-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'zh-CN' ? '远程设备配对' : 'Pair remote device'}
+        >
+          <form
+            className="ui-pair-card"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const tok = pairTokenInput.trim()
+              if (tok.length < 16) {
+                setPairError(lang === 'zh-CN' ? '请粘贴完整的管理令牌（运行 ihub auth pair 查看）' : 'Paste the full management token from `ihub auth pair`.')
+                return
+              }
+              setPairBusy(true)
+              setPairError('')
+              try {
+                setManagementToken(tok, true)
+                await api.launcherUsage()
+                setPairOpen(false)
+                setPairTokenInput('')
+                const nextUrl = new URL(window.location.href)
+                nextUrl.searchParams.delete('pair')
+                window.history.replaceState({}, '', nextUrl.pathname + nextUrl.search)
+              } catch {
+                setManagementToken(null, true)
+                setPairError(lang === 'zh-CN' ? '验证失败，请确认令牌无误且与 ihub 连通。' : 'Verification failed. Check the token and connection.')
+              } finally {
+                setPairBusy(false)
+              }
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="text-sm font-semibold text-[var(--ink-text)]">
+                {lang === 'zh-CN' ? '配对此远程设备' : 'Pair this remote device'}
+              </h2>
+              <button
+                type="button"
+                className="ui-btn ui-btn--ghost ui-btn--icon"
+                aria-label={t('launcher.exit')}
+                onClick={() => setPairOpen(false)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+            <p className="ui-meta mb-3">
+              {lang === 'zh-CN'
+                ? '在宿主机运行 ihub auth pair 获取管理令牌，粘贴到下方即可完成一次性配对。'
+                : 'Run `ihub auth pair` on your host and paste the management token below to pair this browser.'}
+            </p>
+            <input
+              type="password"
+              value={pairTokenInput}
+              onChange={(e) => setPairTokenInput(e.target.value)}
+              placeholder={lang === 'zh-CN' ? '粘贴管理令牌…' : 'Paste management token…'}
+              autoComplete="off"
+              autoFocus
+              className="ui-pair-input"
+            />
+            {pairError && <div className="text-xs text-[var(--ink-warn-text)] mt-2">{pairError}</div>}
+            <div className="flex justify-end gap-2 mt-3">
+              <button type="button" className="ui-btn ui-btn--ghost" onClick={() => setPairOpen(false)}>
+                {lang === 'zh-CN' ? '稍后' : 'Later'}
+              </button>
+              <button type="submit" disabled={pairBusy} className="ui-btn ui-btn--primary">
+                {pairBusy ? '…' : lang === 'zh-CN' ? '完成配对' : 'Pair'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <DialogHost />
     </div>
